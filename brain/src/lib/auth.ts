@@ -4,8 +4,8 @@ import { optional, required } from "./env";
 import { safeEqual } from "./crypto";
 import { bearerToken, errorResponse, HttpError } from "./http";
 import type { DeviceRecord } from "./models";
-import { SESSION_COOKIE, sessionSecretFromEnv, verifySession } from "./dashboard/session";
-import { dashboardWebDevice } from "./dashboard/web-device";
+import { readSession, SESSION_COOKIE, sessionSecretFromEnv, verifySession } from "./dashboard/session";
+import { SessionEndedError, sessionWebDevice } from "./dashboard/web-device";
 
 /**
  * Auth middleware for route handlers. Next's edge `middleware.ts` only checks that a
@@ -103,7 +103,7 @@ export type Principal = { via: "device" | "session"; device: DeviceRecord };
  * `withPrincipal` auth (docs/WEBAPP.md §4.2). An `Authorization` header means a device token and
  * nothing else (a cookie next to it is ignored; the owner secret is not a device token). With no
  * `Authorization` header, a valid dashboard session cookie plus the fail-closed same-origin check
- * yields the owner's `web` device. Session callers get extra checks in the routes that need them
+ * yields that browser's own `web` device. Session callers get extra checks in the routes that need them
  * (the approve route requires the confirmation fingerprint).
  */
 export async function authenticatePrincipal(
@@ -112,11 +112,17 @@ export async function authenticatePrincipal(
   opts: { env?: Record<string, string | undefined>; key?: Buffer } = {},
 ): Promise<Principal> {
   if (req.headers.has("authorization")) return { via: "device", device: await authenticateDevice(req, deps) };
-  if (!(await verifySession(cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(opts.env ?? process.env)))) {
-    throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
-  }
+  const session = await readSession(cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(opts.env ?? process.env));
+  if (!session) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
   requireSameOrigin(req);
-  const device = await dashboardWebDevice(deps, opts.key);
+  let device: DeviceRecord;
+  try {
+    // This browser's own `web` device (one per sign-in, docs/WEBAPP.md §4.2).
+    device = await sessionWebDevice(deps, session, req.headers.get("user-agent"), { key: opts.key });
+  } catch (err) {
+    if (err instanceof SessionEndedError) throw new HttpError(401, "This session was signed out. Sign in again.", "unauthorized");
+    throw err;
+  }
   deps.repos.devices.touch(device.id).catch(() => undefined);
   return { via: "session", device };
 }

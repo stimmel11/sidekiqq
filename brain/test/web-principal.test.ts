@@ -6,7 +6,7 @@ import { authenticatePrincipal, requireSameOrigin } from "@/lib/auth";
 import { draftFingerprint } from "@/lib/confirmation";
 import { invokeCapability } from "@/lib/connectors/invoke";
 import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
-import { DASHBOARD_DEVICE_NAME, dashboardDeviceToken } from "@/lib/dashboard/web-device";
+import { DASHBOARD_DEVICE_NAME } from "@/lib/dashboard/web-device";
 import { middleware } from "@/middleware";
 import { GET as listDrafts } from "@/app/api/drafts/route";
 import { POST as approve } from "@/app/api/drafts/[id]/approve/route";
@@ -247,14 +247,14 @@ describe("device tokens on withPrincipal routes", () => {
 });
 
 describe("session principal: the owner's web device", () => {
-  it("is the dashboard's shared web device (one device, not one per request)", async () => {
+  it("is that browser's own web device (one device per session, not one per request)", async () => {
     const deps = makeDeps();
     const c = await cookie();
     const a = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: c } }), deps, { key: KEY });
     const b = await authenticatePrincipal(req("POST", "/api/drafts/x/discard", { headers: { cookie: c, ...SAME } }), deps, { key: KEY });
-    expect(a).toMatchObject({ via: "session", device: { kind: "web", name: DASHBOARD_DEVICE_NAME } });
+    expect(a).toMatchObject({ via: "session", device: { kind: "web" } });
+    expect(a.device.name).not.toBe(DASHBOARD_DEVICE_NAME);
     expect(b.device.id).toBe(a.device.id);
-    expect((await deps.repos.devices.findByToken(await dashboardDeviceToken(deps, KEY)))?.id).toBe(a.device.id);
     expect((await deps.repos.devices.list()).filter((d) => !d.revoked)).toHaveLength(1);
   });
 

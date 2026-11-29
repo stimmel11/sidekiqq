@@ -5,7 +5,8 @@ import { sha256 } from "../crypto";
 import type { Deps } from "../deps";
 import { globalKey } from "../platform/keys";
 import { LOGIN_PATH } from "./guard";
-import { SESSION_COOKIE, sessionCookieOptions, sessionSecretFromEnv, signSession, verifySession } from "./session";
+import { readSession, SESSION_COOKIE, sessionCookieOptions, sessionSecretFromEnv, signSession, verifySession, type SessionInfo } from "./session";
+import { endWebSession } from "./web-device";
 
 /** Node-side session helpers for dashboard server components and server actions. */
 
@@ -53,7 +54,26 @@ export async function loginWithOwnerSecret(deps: Deps, candidate: string, ip: st
   return { ok: true };
 }
 
-export async function logout(): Promise<void> {
+/** The signed-in session's nonce and expiry (null when there is no valid session). */
+export async function currentSession(): Promise<SessionInfo | null> {
   const jar = await cookies();
+  return readSession(jar.get(SESSION_COOKIE)?.value, sessionSecretFromEnv());
+}
+
+/**
+ * Sign this browser out: revoke its `web` device (and push subscription) and mark the session
+ * ended so the old cookie no longer works on the API routes, then clear the cookie. The cookie is
+ * cleared even if the data store fails.
+ */
+export async function logout(deps?: Deps): Promise<void> {
+  const jar = await cookies();
+  const session = await readSession(jar.get(SESSION_COOKIE)?.value, sessionSecretFromEnv());
+  if (session && deps) {
+    try {
+      await endWebSession(deps, session);
+    } catch (err) {
+      console.error("[dashboard] web session not ended", err instanceof Error ? err.message : "unknown error");
+    }
+  }
   jar.delete(SESSION_COOKIE);
 }

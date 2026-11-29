@@ -101,6 +101,12 @@ export async function disconnectConnectorAction(_prev: ConfirmState, form: FormD
 }
 
 export async function logoutAction(): Promise<void> {
-  await logout();
+  let deps: ReturnType<typeof getDeps> | undefined;
+  try {
+    deps = getDeps();
+  } catch {
+    deps = undefined; // Data store not configured: still clear the cookie.
+  }
+  await logout(deps);
   redirect("/login");
 }

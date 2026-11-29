@@ -63,24 +63,36 @@ export async function signSession(secret: string, now: Date = new Date(), ttlSec
   return { value: `${payload}.${b64url(sig)}`, expiresAt: new Date(exp * 1000) };
 }
 
+/** A verified session's identity: its signed nonce (one per sign-in, so one per browser) and expiry. */
+export interface SessionInfo {
+  nonce: string;
+  expiresAt: Date;
+}
+
+/** The nonce and expiry of an untampered, unexpired token signed with `secret`, else null. Never throws. */
+export async function readSession(value: string | null | undefined, secret: string | null, now: Date = new Date()): Promise<SessionInfo | null> {
+  if (!value || !secret || value.length > 256) return null;
+  const parts = value.split(".");
+  if (parts.length !== 4) return null;
+  const [version, expRaw, nonce, sigRaw] = parts as [string, string, string, string];
+  if (version !== VERSION || !/^\d{1,12}$/.test(expRaw) || !/^[A-Za-z0-9_-]{16,64}$/.test(nonce)) return null;
+  const exp = Number(expRaw);
+  if (exp * 1000 <= now.getTime()) return null;
+  // Reject tokens claiming a lifetime longer than we ever issue (defense against a leaked key misuse window).
+  if (exp * 1000 > now.getTime() + (SESSION_TTL_SECONDS + 60) * 1000) return null;
+  const sig = fromB64url(sigRaw);
+  if (!sig || sig.length !== 32) return null;
+  try {
+    const ok = await crypto.subtle.verify("HMAC", await hmacKey(secret), sig, enc.encode(`${version}.${expRaw}.${nonce}`));
+    return ok ? { nonce, expiresAt: new Date(exp * 1000) } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** True only for an untampered, unexpired token signed with `secret`. Never throws. */
 export async function verifySession(value: string | null | undefined, secret: string | null, now: Date = new Date()): Promise<boolean> {
-  if (!value || !secret || value.length > 256) return false;
-  const parts = value.split(".");
-  if (parts.length !== 4) return false;
-  const [version, expRaw, nonce, sigRaw] = parts as [string, string, string, string];
-  if (version !== VERSION || !/^\d{1,12}$/.test(expRaw) || !nonce) return false;
-  const exp = Number(expRaw);
-  if (exp * 1000 <= now.getTime()) return false;
-  // Reject tokens claiming a lifetime longer than we ever issue (defense against a leaked key misuse window).
-  if (exp * 1000 > now.getTime() + (SESSION_TTL_SECONDS + 60) * 1000) return false;
-  const sig = fromB64url(sigRaw);
-  if (!sig || sig.length !== 32) return false;
-  try {
-    return await crypto.subtle.verify("HMAC", await hmacKey(secret), sig, enc.encode(`${version}.${expRaw}.${nonce}`));
-  } catch {
-    return false;
-  }
+  return (await readSession(value, secret, now)) !== null;
 }
 
 /** Cookie attributes for the session (httpOnly, Secure, SameSite=Strict, whole site). */

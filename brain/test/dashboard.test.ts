@@ -9,7 +9,6 @@ import { middleware, config as middlewareConfig } from "@/middleware";
 import { draftFingerprint } from "@/lib/confirmation";
 import { approveDraft, completeCommitment, discardDraft } from "@/lib/dashboard/browser-api";
 import { sessionFetch } from "./session-fetch";
-import { DASHBOARD_DEVICE_NAME, dashboardDeviceToken } from "@/lib/dashboard/web-device";
 
 const SECRET = "test-session-secret-0123456789abcdef";
 
@@ -268,19 +267,5 @@ describe("dashboard approve requires explicit confirmation", () => {
     expect((await deps.repos.commitments.get(commitment.id))?.status).toBe("done");
     expect(await completeCommitment("cmt_missing", f)).toMatchObject({ ok: false });
     expect(deps.sender.sendDraft).not.toHaveBeenCalled();
-  });
-
-  it("reuses one dashboard device, stores its token encrypted, and replaces it if revoked", async () => {
-    const { deps } = await setup();
-    const t1 = await dashboardDeviceToken(deps, key);
-    const t2 = await dashboardDeviceToken(deps, key);
-    expect(t2).toBe(t1);
-    const devices = await deps.repos.devices.list();
-    expect(devices.filter((x) => x.name === DASHBOARD_DEVICE_NAME)).toHaveLength(1);
-    for (const k of deps.kv.keys()) expect(await deps.kv.get(k)).not.toBe(t1);
-    await deps.repos.devices.revoke(devices[0]!.id);
-    const t3 = await dashboardDeviceToken(deps, key);
-    expect(t3).not.toBe(t1);
-    expect(await deps.repos.devices.findByToken(t3)).not.toBeNull();
   });
 });

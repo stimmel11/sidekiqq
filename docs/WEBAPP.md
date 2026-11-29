@@ -337,6 +337,20 @@ bridge is removed: `device-bridge.ts` is now `lib/dashboard/web-device.ts`, whic
 `REDIS_PREFIX` test has no exceptions left. Remaining: one `web` device per browser (v2 sessions or a session-nonce
 map; also fixes the first-use race that can mint two shared devices).
 
+**Status (2026-11-29, slice 2c-iii, `crew/web-browser-devices`):** one `web` device per signed-in browser, with a
+session-nonce map until v2 sessions (A3). `readSession` (lib/dashboard/session.ts) returns the v1 cookie's signed nonce
+and expiry; `lib/dashboard/web-device.ts` keeps `<prefix>:dashboard:session-device:<sha256("web-session:" + nonce)>` →
+the device id and token, AES-256-GCM sealed with `TOKEN_ENCRYPTION_KEY` (AAD bound to the nonce hash), expiring with the
+session. First use mints a `web` device named from the User-Agent ("Chrome on Android", "Safari on iPhone"; never the
+raw header) and claims the entry with SET NX; a concurrent loser revokes its own device, so one browser never holds
+two. Sign-out (`logout` → `endWebSession`) revokes that browser's device, clears its Web Push subscription and marks
+the nonce ended (`…:dashboard:session-ended:<hash>`, until the cookie would expire), so the old cookie is 401 on every
+`withPrincipal` route instead of minting a new device; revoking the device any other way does the same. Each mint
+sweeps devices whose session expired (index hash `…:dashboard:web-sessions`) and retires the old shared "Owner web
+dashboard" device (kind `web` or legacy `phone`) and its stored token. Hand-offs to `web` go to the browser seen most
+recently (`resolveTarget`). The Devices screen tags "this browser". Limits until A3: the dashboard pages themselves still
+accept a signed-out v1 cookie until it expires (only the API routes refuse it), and there is no "sign out everywhere".
+
 **Feeds:** web app slice 2 (device kind), accounts A3 (sessions).
 
 ---
@@ -438,8 +452,8 @@ The Talk screen (`/dashboard/talk`) differs from §6.1–6.2 in these ways:
 
 - ~~Server actions ran the routes in-process and the client cap was 30 s.~~ Since 2c-ii-b-ii the
   browser calls `/api/transcribe` → `/api/ask` → `/api/speak` itself as the session
-  (`lib/talk/client.ts`) and the cap is 60 s. The session still maps to the single shared
-  "Owner web dashboard" `web` device, not one device per browser.
+  (`lib/talk/client.ts`) and the cap is 60 s. Since 2c-iii each signed-in browser asks as its own
+  `web` device (§4.2).
 - The worklet only forwards Float32 frames; the page resamples (polyphase windowed sinc) and
   encodes the WAV at stop (`lib/talk/audio.ts`). A `ScriptProcessorNode` is the fallback where
   AudioWorklet is missing.
@@ -481,8 +495,8 @@ and ARCHITECTURE.md, including `/api/ask`'s `device` field. Native clients must 
 re-checks live in client-safe `lib/commands/links.ts`; `components/handoffs/HandoffCards.tsx` (in the dashboard layout,
 so on every screen) polls, shows label + number/host + link, acks `opened` on the tap (keepalive), `dismissed` on
 Dismiss, and `failed` once for a command that fails a check. The assistant's `call_on_phone` / `open_on_phone` notes
-say "waiting in the web app" when that's where it went. Until one `web` device per browser exists (§4.2), every
-signed-in browser shares the one dashboard device, so all of them show the same hand-offs.
+say "waiting in the web app" when that's where it went. Since 2c-iii each signed-in browser has its own `web` device
+(§4.2), so a hand-off shows only in the browser it went to (the one seen most recently).
 
 **Feeds:** web app slice 4.
 
