@@ -19,8 +19,9 @@ import type { SessionInfo } from "./session";
  * - Sign-out (`endWebSession`) revokes the device, clears its push subscription and marks the
  *   nonce ended, so the old cookie can't mint a new device on the API routes. Revoking the device
  *   any other way has the same effect on the API routes (401 for that browser until it signs in again).
- * - Each mint also sweeps devices whose session expired, and retires the old shared
- *   "Owner web dashboard" device (kind `web`, or legacy kind `phone`) that every browser used to share.
+ * - Each mint also sweeps devices whose session expired, and (once, while its stored token
+ *   exists) retires the old shared "Owner web dashboard" device (kind `web`, or legacy kind `phone`).
+ * - The owner pages, server actions and owner routes refuse an ended session too (`isSessionEnded`).
  *
  * Nothing here sends anything; approve stays the only executor.
  */
@@ -136,15 +137,40 @@ async function sweep(deps: Deps, keepId: string, now: Date): Promise<void> {
     await revokeWebDevice(deps, id);
     await deps.kv.hdel(indexKey(deps), id);
   }
-  // The shared device every browser used before this slice (kind web), and its kind-phone
-  // predecessor from before the web kind existed. Only this module ever named a device this way,
-  // and pairing can't create one without a code.
+  await retireSharedDevice(deps, keepId);
+}
+
+/**
+ * The shared device every browser used before this slice (kind web), and its kind-phone
+ * predecessor from before the web kind existed. Runs only while the shared device's stored token
+ * still exists, i.e. once per tenant, so a device paired later under the same name is never touched.
+ */
+async function retireSharedDevice(deps: Deps, keepId: string): Promise<void> {
+  const legacyKey = `${deps.tenant.prefix}:${LEGACY_STORE_SUFFIX}`;
+  if (!(await deps.kv.get(legacyKey))) return;
   for (const d of await deps.repos.devices.list()) {
     if (d.id !== keepId && !d.revoked && d.name === DASHBOARD_DEVICE_NAME && (d.kind === "web" || d.kind === "phone")) {
       await revokeWebDevice(deps, d.id);
     }
   }
-  await deps.kv.del(`${deps.tenant.prefix}:${LEGACY_STORE_SUFFIX}`);
+  await deps.kv.del(legacyKey);
+}
+
+/** Revoke every indexed device of one browser (nonce hash `h`), except `exceptId`. */
+async function revokeBrowser(deps: Deps, h: string, exceptId?: string): Promise<void> {
+  const index = await deps.kv.hgetall(indexKey(deps));
+  for (const [id, raw] of Object.entries(index)) {
+    if (id === exceptId) continue;
+    let entry: IndexEntry | null = null;
+    try {
+      entry = JSON.parse(raw) as IndexEntry;
+    } catch {
+      entry = null;
+    }
+    if (entry?.h !== h) continue;
+    await revokeWebDevice(deps, id);
+    await deps.kv.hdel(indexKey(deps), id);
+  }
 }
 
 /**
@@ -182,6 +208,14 @@ export async function sessionWebDevice(
     await deps.kv.set(mapKey(deps, h), sealed, { exSeconds: ex });
   }
   await deps.kv.hset(indexKey(deps), device.id, JSON.stringify({ exp: session.expiresAt.toISOString(), h } satisfies IndexEntry));
+  // Signed out while we were minting: don't leave a live device behind.
+  if (await deps.kv.get(endedKey(deps, h))) {
+    await revokeBrowser(deps, h);
+    await deps.kv.del(mapKey(deps, h));
+    throw new SessionEndedError();
+  }
+  // After replacing an unreadable entry, this browser's older device(s) can't be reached any more.
+  if (!claimed) await revokeBrowser(deps, h, device.id);
   try {
     await sweep(deps, device.id, now);
   } catch (err) {
@@ -204,16 +238,45 @@ export async function endWebSession(deps: Deps, session: SessionInfo, opts: { ke
   const now = opts.now ?? new Date();
   const h = nonceHash(session.nonce);
   await deps.kv.set(endedKey(deps, h), "1", { exSeconds: ttlSeconds(session, now) });
-  let id: string | null = null;
-  try {
-    const m = await readMapped(deps, h, opts.key ?? encryptionKeyFromEnv());
-    id = m.state === "ok" ? m.device.id : m.state === "revoked" ? m.id : null;
-  } catch {
-    id = null; // No TOKEN_ENCRYPTION_KEY: nothing could have been minted.
+  let key: Buffer | null = opts.key ?? null;
+  if (!key) {
+    try {
+      key = encryptionKeyFromEnv();
+    } catch {
+      key = null; // No TOKEN_ENCRYPTION_KEY: no device could have been minted.
+    }
   }
-  if (id) {
-    await revokeWebDevice(deps, id);
-    await deps.kv.hdel(indexKey(deps), id);
+  if (key) {
+    const m = await readMapped(deps, h, key);
+    const id = m.state === "ok" ? m.device.id : m.state === "revoked" ? m.id : null;
+    if (id) {
+      await revokeWebDevice(deps, id);
+      await deps.kv.hdel(indexKey(deps), id);
+    }
   }
+  await revokeBrowser(deps, h);
   await deps.kv.del(mapKey(deps, h));
+}
+
+/** True when this browser signed out; fails closed (true) if the store errors. */
+export async function isSessionEnded(deps: Deps, session: SessionInfo): Promise<boolean> {
+  try {
+    return (await deps.kv.get(endedKey(deps, nonceHash(session.nonce)))) !== null;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * For owner pages, server actions and owner routes (which take no deps): false if this session
+ * was signed out. With no data store configured no session can have been ended, so it is true.
+ */
+export async function sessionNotEnded(getDeps: () => Deps, session: SessionInfo): Promise<boolean> {
+  let deps: Deps;
+  try {
+    deps = getDeps();
+  } catch {
+    return true;
+  }
+  return !(await isSessionEnded(deps, session));
 }

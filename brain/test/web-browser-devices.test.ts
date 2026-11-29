@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setDeps } from "@/lib/deps";
-import { authenticatePrincipal } from "@/lib/auth";
+import { authenticatePrincipal, requireOwnerOrSession } from "@/lib/auth";
 import { draftFingerprint } from "@/lib/confirmation";
 import { invokeCapability } from "@/lib/connectors/invoke";
 import { encrypt } from "@/lib/crypto";
 import { readSession, SESSION_COOKIE, signSession, verifySession } from "@/lib/dashboard/session";
-import { browserLabel, DASHBOARD_DEVICE_NAME, endWebSession, findSessionWebDeviceId, sessionWebDevice } from "@/lib/dashboard/web-device";
+import { browserLabel, DASHBOARD_DEVICE_NAME, endWebSession, findSessionWebDeviceId, isSessionEnded, SessionEndedError, sessionNotEnded, sessionWebDevice } from "@/lib/dashboard/web-device";
 import { GET as listDrafts } from "@/app/api/drafts/route";
 import { POST as approve } from "@/app/api/drafts/[id]/approve/route";
 import { makeDeps, params, req, type TestDeps } from "./fakes";
@@ -40,7 +40,7 @@ async function principal(deps: TestDeps, cookie: string, ua?: string) {
   return authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie, ...(ua ? { "user-agent": ua } : {}) } }), deps, { key: KEY });
 }
 
-function live(devices: { revoked: boolean; kind: string }[]) {
+function live<T extends { revoked: boolean; kind: string }>(devices: T[]): T[] {
   return devices.filter((d) => !d.revoked && d.kind === "web");
 }
 
@@ -126,6 +126,9 @@ describe("one web device per browser", () => {
     const first = await sessionWebDevice(deps, b.session, null, { key: randomBytes(32) });
     const second = await sessionWebDevice(deps, b.session, null, { key: KEY });
     expect(second.id).not.toBe(first.id);
+    // The unreachable old device is revoked: one browser never holds two live devices.
+    expect((await deps.repos.devices.get(first.id))?.revoked).toBe(true);
+    expect(live(await deps.repos.devices.list()).map((d) => d.id)).toEqual([second.id]);
     expect((await sessionWebDevice(deps, b.session, null, { key: KEY })).id).toBe(second.id);
   });
 
@@ -227,5 +230,52 @@ describe("signing out and revoking a browser", () => {
     const now = live(await deps.repos.devices.list());
     expect(now).toHaveLength(1);
     expect(now[0]!.id).not.toBe(old.id);
+  });
+});
+
+describe("review fixes", () => {
+  it("a device paired later under the old shared name is not revoked (retirement runs only while the legacy token exists)", async () => {
+    const deps = makeDeps();
+    const paired = await deps.repos.devices.create("phone", DASHBOARD_DEVICE_NAME);
+    await principal(deps, (await browser()).cookie, ANDROID_CHROME);
+    await principal(deps, (await browser()).cookie, IPHONE_SAFARI);
+    expect(await deps.repos.devices.findByToken(paired.token)).not.toBeNull();
+  });
+
+  it("signing out while a first request is minting leaves no live device", async () => {
+    const deps = makeDeps();
+    const b = await browser();
+    // Sign out right after the mint's device is created, before it claims the map entry.
+    const create = deps.repos.devices.create.bind(deps.repos.devices);
+    deps.repos.devices.create = async (...args: Parameters<typeof create>) => {
+      const out = await create(...args);
+      await endWebSession(deps, b.session, { key: KEY });
+      return out;
+    };
+    await expect(sessionWebDevice(deps, b.session, ANDROID_CHROME, { key: KEY })).rejects.toBeInstanceOf(SessionEndedError);
+    expect(live(await deps.repos.devices.list())).toHaveLength(0);
+    expect(await findSessionWebDeviceId(deps, b.session, KEY)).toBeNull();
+  });
+
+  it("owner routes refuse a signed-out session cookie (connections, pair codes); the owner secret still works", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const a = await browser();
+    const r = () => req("GET", "/api/connections", { headers: { cookie: a.cookie } });
+    expect(await requireOwnerOrSession(r())).toBe("session");
+    await endWebSession(deps, a.session, { key: KEY });
+    await expect(requireOwnerOrSession(r())).rejects.toMatchObject({ status: 401 });
+    expect(await isSessionEnded(deps, a.session)).toBe(true);
+    expect(await sessionNotEnded(() => deps, a.session)).toBe(false);
+    const other = await browser();
+    expect(await sessionNotEnded(() => deps, other.session)).toBe(true);
+  });
+
+  it("sessionNotEnded: no store configured means nothing was ended; a store error fails closed", async () => {
+    const deps = makeDeps();
+    const a = await browser();
+    expect(await sessionNotEnded(() => { throw new Error("no redis"); }, a.session)).toBe(true);
+    deps.kv.get = async () => { throw new Error("redis down"); };
+    expect(await sessionNotEnded(() => deps, a.session)).toBe(false);
   });
 });

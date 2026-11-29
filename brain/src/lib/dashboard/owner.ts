@@ -2,20 +2,22 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { isOwnerSecret } from "../auth";
 import { sha256 } from "../crypto";
-import type { Deps } from "../deps";
+import { getDeps, type Deps } from "../deps";
 import { globalKey } from "../platform/keys";
 import { LOGIN_PATH } from "./guard";
-import { readSession, SESSION_COOKIE, sessionCookieOptions, sessionSecretFromEnv, signSession, verifySession, type SessionInfo } from "./session";
-import { endWebSession } from "./web-device";
+import { readSession, SESSION_COOKIE, sessionCookieOptions, sessionSecretFromEnv, signSession, type SessionInfo } from "./session";
+import { endWebSession, sessionNotEnded } from "./web-device";
 
 /** Node-side session helpers for dashboard server components and server actions. */
 
 export const LOGIN_MAX_ATTEMPTS = 10;
 export const LOGIN_WINDOW_SECONDS = 15 * 60;
 
+/** A valid, unexpired session cookie that has not been signed out (docs/WEBAPP.md §4.2). */
 export async function hasOwnerSession(): Promise<boolean> {
   const jar = await cookies();
-  return verifySession(jar.get(SESSION_COOKIE)?.value, sessionSecretFromEnv());
+  const session = await readSession(jar.get(SESSION_COOKIE)?.value, sessionSecretFromEnv());
+  return session !== null && (await sessionNotEnded(getDeps, session));
 }
 
 /** Use at the top of every dashboard page and server action (middleware already checked; this is defense in depth). */

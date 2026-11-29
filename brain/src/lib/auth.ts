@@ -4,8 +4,8 @@ import { optional, required } from "./env";
 import { safeEqual } from "./crypto";
 import { bearerToken, errorResponse, HttpError } from "./http";
 import type { DeviceRecord } from "./models";
-import { readSession, SESSION_COOKIE, sessionSecretFromEnv, verifySession } from "./dashboard/session";
-import { SessionEndedError, sessionWebDevice } from "./dashboard/web-device";
+import { readSession, SESSION_COOKIE, sessionSecretFromEnv } from "./dashboard/session";
+import { SessionEndedError, sessionNotEnded, sessionWebDevice } from "./dashboard/web-device";
 
 /**
  * Auth middleware for route handlers. Next's edge `middleware.ts` only checks that a
@@ -56,7 +56,8 @@ export async function requireOwnerOrSession(req: Request, env: Record<string, st
     if (!isOwnerSecret(header)) throw new HttpError(401, "Owner authentication required", "unauthorized");
     return "secret";
   }
-  if (!(await verifySession(cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(env)))) {
+  const session = await readSession(cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(env));
+  if (!session || !(await sessionNotEnded(getDeps, session))) {
     throw new HttpError(401, "Owner authentication required", "unauthorized");
   }
   if (req.method !== "GET" && req.method !== "HEAD") {

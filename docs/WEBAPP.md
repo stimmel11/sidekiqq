@@ -344,12 +344,16 @@ the device id and token, AES-256-GCM sealed with `TOKEN_ENCRYPTION_KEY` (AAD bou
 session. First use mints a `web` device named from the User-Agent ("Chrome on Android", "Safari on iPhone"; never the
 raw header) and claims the entry with SET NX; a concurrent loser revokes its own device, so one browser never holds
 two. Sign-out (`logout` → `endWebSession`) revokes that browser's device, clears its Web Push subscription and marks
-the nonce ended (`…:dashboard:session-ended:<hash>`, until the cookie would expire), so the old cookie is 401 on every
-`withPrincipal` route instead of minting a new device; revoking the device any other way does the same. Each mint
-sweeps devices whose session expired (index hash `…:dashboard:web-sessions`) and retires the old shared "Owner web
-dashboard" device (kind `web` or legacy `phone`) and its stored token. Hand-offs to `web` go to the browser seen most
-recently (`resolveTarget`). The Devices screen tags "this browser". Limits until A3: the dashboard pages themselves still
-accept a signed-out v1 cookie until it expires (only the API routes refuse it), and there is no "sign out everywhere".
+the nonce ended (`…:dashboard:session-ended:<hash>`, until the cookie would expire). An ended cookie is 401 on every
+`withPrincipal` route (instead of minting a new device), on `/api/connections*` (`requireOwnerOrSession`) and in every
+dashboard page and server action (`requireOwnerSession`; fails closed if the store errors). Revoking the device any
+other way makes that cookie 401 on the `withPrincipal` routes. A sign-out that lands while a first request is minting
+revokes the new device too. Each mint sweeps devices whose session expired (index hash `…:dashboard:web-sessions`) and,
+once (while the old stored token still exists), retires the old shared "Owner web dashboard" device (kind `web` or
+legacy `phone`), so a device paired later under that name is never touched. Hand-offs to `web` go to the browser seen
+most recently (`resolveTarget`). The Devices screen tags "this browser". Limits until A3: the edge middleware only
+checks the signature, so a copied signed-out cookie still reaches the page shell before the Node check redirects it,
+and there is no "sign out everywhere" (rotating `SESSION_SECRET` still does that).
 
 **Feeds:** web app slice 2 (device kind), accounts A3 (sessions).
 
