@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setDeps } from "@/lib/deps";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { readSession, SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { endWebSession } from "@/lib/dashboard/web-device";
 import { middleware } from "@/middleware";
 import { DELETE as unregister, POST as register } from "@/app/api/devices/register/route";
 import {
@@ -189,6 +190,35 @@ describe("POST /api/devices/register as the dashboard session", () => {
   });
 });
 
+describe("register: signed-out sessions and bearer precedence", () => {
+  it("a signed-out session gets 401 on POST and DELETE, and nothing is stored", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const t = await signSession(SESSION_SECRET);
+    const c = `${SESSION_COOKIE}=${t.value}`;
+    const session = (await readSession(t.value, SESSION_SECRET))!;
+    await endWebSession(deps, session);
+    const post = await register(req("POST", REGISTER_PATH, { headers: { cookie: c, ...SAME }, body: body() }), params({}));
+    expect(post.status).toBe(401);
+    const del = await unregister(req("DELETE", REGISTER_PATH, { headers: { cookie: c, ...SAME } }), params({}));
+    expect(del.status).toBe(401);
+    for (const d of await webDevices(deps)) expect(await deps.webPushSubs.get(d.id)).toBeNull();
+  });
+
+  it("a bearer token wins over a cookie: a phone token + cookie is the phone (webpush refused, DELETE refused)", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const { token } = await pairDevice(deps, "phone");
+    const c = await cookie();
+    const post = await register(req("POST", REGISTER_PATH, { token, headers: { cookie: c, ...SAME }, body: body() }), params({}));
+    expect(post.status).toBe(400);
+    expect((await post.json()).code).toBe("transport_not_allowed");
+    const del = await unregister(req("DELETE", REGISTER_PATH, { token, headers: { cookie: c, ...SAME } }), params({}));
+    expect(del.status).toBe(400);
+    expect(await webDevices(deps)).toEqual([]);
+  });
+});
+
 describe("DELETE /api/devices/register (turn alerts off)", () => {
   it("clears this browser's subscription and its endpoint index; idempotent", async () => {
     const deps = makeDeps();
@@ -313,11 +343,10 @@ describe("turnOnAlerts", () => {
   it("permission refused: nothing subscribed, nothing posted", async () => {
     const f = fixedFetch(200);
     const pm = new FakePushManager();
-    for (const p of ["denied", "default"] as const) {
-      const { deps: b } = browserDeps(f, pm, p);
-      const out = await turnOnAlerts(VAPID, b);
-      expect(out.ok).toBe(false);
-    }
+    const { deps: denied } = browserDeps(f, pm, "denied");
+    expect(await turnOnAlerts(VAPID, denied)).toMatchObject({ ok: false, error: expect.stringContaining("blocked") });
+    const { deps: dismissed } = browserDeps(f, pm, "default");
+    expect(await turnOnAlerts(VAPID, dismissed)).toMatchObject({ ok: false, error: expect.stringContaining("Tap again") });
     expect(pm.subscribeCalls).toEqual([]);
     expect(f.calls).toEqual([]);
   });
@@ -354,6 +383,18 @@ describe("turnOnAlerts", () => {
     expect(pm.subscribeCalls).toHaveLength(1);
   });
 
+  it("a subscription that doesn't report its key: shown as on, but a tap re-subscribes", async () => {
+    const f = fixedFetch(200);
+    const pm = new FakePushManager();
+    const unknown = new FakeSub(FCM_EP, null, pm);
+    pm.current = unknown;
+    const { deps: b } = browserDeps(f, pm);
+    expect(await browserSubscribed(VAPID, b)).toBe(true);
+    await turnOnAlerts(VAPID, b);
+    expect(unknown.unsubscribed).toBe(true);
+    expect(pm.subscribeCalls).toHaveLength(1);
+  });
+
   it("brain refuses → a subscription made here is undone; a pre-existing one is kept", async () => {
     const pm = new FakePushManager();
     const { deps: b } = browserDeps(fixedFetch(503, { code: "webpush_disabled" }), pm);
@@ -380,10 +421,12 @@ describe("turnOnAlerts", () => {
   it("401 → sign in; network error → offline message", async () => {
     const { deps: b } = browserDeps(fixedFetch(401, { code: "unauthorized" }), new FakePushManager());
     expect(await turnOnAlerts(VAPID, b)).toEqual({ ok: false, error: ALERTS_SESSION_EXPIRED, signIn: true });
+    const pmC = new FakePushManager();
     const { deps: c } = browserDeps(async () => {
       throw new TypeError("Failed to fetch");
-    }, new FakePushManager());
-    expect((await turnOnAlerts(VAPID, c)).ok).toBe(false);
+    }, pmC);
+    expect(await turnOnAlerts(VAPID, c)).toEqual({ ok: false, error: "Couldn't reach SideKiqq. Check the connection and try again." });
+    expect(pmC.current).toBeNull(); // the subscription this tap made was undone
   });
 
   it("subscribe failure is reported, nothing posted", async () => {

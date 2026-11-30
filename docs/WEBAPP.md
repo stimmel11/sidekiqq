@@ -422,8 +422,9 @@ same-origin check) and `DELETE /api/devices/register` turns alerts off (clears t
 idempotent; works with VAPID unset; `web` devices only). Middleware lets the cookie reach exactly that path. The Devices
 screen has an "Alerts on this browser" card (`AlertsToggle.tsx` + client-safe `lib/push/browser.ts`): the VAPID public
 key comes from the server render; the permission prompt and `pushManager.subscribe` run only in the button's click
-handler; an existing subscription made with the same key is reused, one made with another key is replaced, and one made
-by the tap is undone if the brain refuses it; the endpoint is checked against the same allowlist before posting. On
+handler; an existing subscription made with the same key is reused, one made with another (or an unreported) key is replaced,
+and one made by the tap is undone if the brain refuses it; with no service worker registered (e.g. `next dev`) the
+card says so before any prompt; a browser that is on can always turn off, even with VAPID unset; the endpoint is checked against the same allowlist before posting. On
 iPhone/iPad (including desktop-mode iPadOS) outside the Home Screen app it shows the "Add to Home Screen" hint instead.
 Turning off calls the brain first, then unsubscribes locally. Web devices with a subscription get the "alerts on" tag
 (only a yes/no reaches the page). Sign-out already clears the subscription (2c-iii). **Remaining (3b-ii):** the

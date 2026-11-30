@@ -90,9 +90,13 @@ export function vapidKeyBytes(key: string): Uint8Array | null {
   return out;
 }
 
-/** A browser that doesn't report the subscription's key (`options` missing) is assumed to match. */
-function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
-  if (!a) return true;
+/**
+ * Whether a subscription was made with key `b`. A browser that doesn't report the key (`options`
+ * missing) counts as `unknown`: a match for the button label, a mismatch when turning on (so the
+ * tap re-subscribes rather than registering a subscription the brain may not be able to push to).
+ */
+function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array, unknown: boolean): boolean {
+  if (!a) return unknown;
   const x = new Uint8Array(a);
   if (x.length !== b.length) return false;
   for (let i = 0; i < x.length; i++) if (x[i] !== b[i]) return false;
@@ -120,6 +124,7 @@ export type AlertsOutcome = { ok: true } | { ok: false; error: string; signIn?: 
 export const ALERTS_SESSION_EXPIRED = "Your session has expired. Sign in again.";
 const OFFLINE = "Couldn't reach SideKiqq. Check the connection and try again.";
 const NO_WORKER = "The app's background worker isn't running yet. Reload the page and try again.";
+const DISMISSED = "Notifications weren't allowed. Tap again and choose Allow.";
 const DENIED = "Notifications are blocked for this site. Allow them in the browser's site settings, then try again.";
 const NOT_CONFIGURED = "Alerts aren't set up on this SideKiqq server yet.";
 const BAD_SUBSCRIPTION = "This browser's push service isn't supported. Try Chrome, Edge, Firefox or Safari.";
@@ -182,14 +187,15 @@ export async function turnOnAlerts(vapidPublicKey: string, deps: AlertsDeps): Pr
   } catch {
     return { ok: false, error: DENIED };
   }
-  if (permission !== "granted") return { ok: false, error: DENIED };
+  if (permission === "denied") return { ok: false, error: DENIED };
+  if (permission !== "granted") return { ok: false, error: DISMISSED };
   const pm = await deps.pushManager().catch(() => null);
   if (!pm) return { ok: false, error: NO_WORKER };
 
   let sub: PushSubscriptionLike | null = await pm.getSubscription().catch(() => null);
   let createdHere = false;
-  if (sub && !sameKey(sub.options?.applicationServerKey, key)) {
-    // Made with an older VAPID key: the brain can't push to it. Replace it.
+  if (sub && !sameKey(sub.options?.applicationServerKey, key, false)) {
+    // Made with an older (or unreported) VAPID key: the brain may not be able to push to it. Replace it.
     await sub.unsubscribe().catch(() => false);
     sub = null;
   }
@@ -230,5 +236,5 @@ export async function browserSubscribed(vapidPublicKey: string, deps: Pick<Alert
   if (!key) return false;
   const pm = await deps.pushManager().catch(() => null);
   const sub = pm ? await pm.getSubscription().catch(() => null) : null;
-  return !!sub && sameKey(sub.options?.applicationServerKey, key);
+  return !!sub && sameKey(sub.options?.applicationServerKey, key, true);
 }

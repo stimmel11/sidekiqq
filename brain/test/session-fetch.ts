@@ -43,8 +43,9 @@ export async function sessionFetch(opts: { secret?: string; headers?: Record<str
     const gate = await middleware(req);
     if (!gate.headers.has("x-middleware-next")) return gate;
     if (REGISTER.test(new URL(path, "http://localhost:3000").pathname)) {
-      const h = (init.method === "DELETE" ? registerDelete : registerPost) as unknown as Handler;
-      return h(req, { params: Promise.resolve({}) });
+      const h = init.method === "DELETE" ? registerDelete : init.method === "POST" ? registerPost : null;
+      if (!h) return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405 });
+      return (h as unknown as Handler)(req, { params: Promise.resolve({}) });
     }
     for (const [re, handler] of ROUTES) {
       const m = re.exec(new URL(path, "http://localhost:3000").pathname);
