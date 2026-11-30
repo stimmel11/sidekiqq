@@ -416,6 +416,20 @@ subscription; also on device revoke), a `pushsubscriptionchange` handler (re-reg
 decrypted (key rotated without `_PREV`), its endpoint index entry lingers until that endpoint is registered again.
 Not tried against a real push service yet.
 
+**Status (slice 3b-i, 2026-11-30, `crew/web-push-toggle`):** `POST /api/devices/register` is on `withPrincipal` (the
+session registers as this browser's own `web` device, so it can only send `transport: "webpush"`; same fail-closed
+same-origin check) and `DELETE /api/devices/register` turns alerts off (clears the subscription and its endpoint index;
+idempotent; works with VAPID unset; `web` devices only). Middleware lets the cookie reach exactly that path. The Devices
+screen has an "Alerts on this browser" card (`AlertsToggle.tsx` + client-safe `lib/push/browser.ts`): the VAPID public
+key comes from the server render; the permission prompt and `pushManager.subscribe` run only in the button's click
+handler; an existing subscription made with the same key is reused, one made with another key is replaced, and one made
+by the tap is undone if the brain refuses it; the endpoint is checked against the same allowlist before posting. On
+iPhone/iPad (including desktop-mode iPadOS) outside the Home Screen app it shows the "Add to Home Screen" hint instead.
+Turning off calls the brain first, then unsubscribes locally. Web devices with a subscription get the "alerts on" tag
+(only a yes/no reaches the page). Sign-out already clears the subscription (2c-iii). **Remaining (3b-ii):** the
+`pushsubscriptionchange` handler, the 60 s `/api/alerts` fallback while open, "Alerts hide content", and clearing on
+device revoke once `POST /api/devices/:id/revoke` exists. Not yet tried in a real browser against a real push service.
+
 ---
 
 ## 6. Browser tap-to-talk
