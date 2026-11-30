@@ -9,13 +9,20 @@ import { draftFingerprint } from "@/lib/confirmation";
 import { approveDraft } from "@/lib/dashboard/browser-api";
 import { sessionFetch } from "./session-fetch";
 import { encrypt } from "@/lib/crypto";
-import { DASHBOARD_DEVICE_NAME, dashboardDeviceToken } from "@/lib/dashboard/web-device";
+import { DASHBOARD_DEVICE_NAME, sessionWebDevice } from "@/lib/dashboard/web-device";
 import { makeDeps, msg, pairDevice, params, req, ScriptedLLM, toolUse } from "./fakes";
 
 /** Web app slice 2a (docs/WEBAPP.md §4.2, §6.2, §6.3): the `web` device kind. */
 
 const respond = () => msg([toolUse("respond", { reply: "ok", spoken: "ok" })]);
 const key = randomBytes(32);
+
+let nonceSeq = 0;
+/** A verified session as readSession returns it: a fresh nonce per call means a new browser. */
+function browserSession() {
+  nonceSeq += 1;
+  return { nonce: `testnonce${String(nonceSeq).padStart(12, "0")}`, expiresAt: new Date(Date.now() + 3600_000) };
+}
 
 describe("contract: web device kind", () => {
   it("is a device kind and an /api/ask device", () => {
@@ -89,9 +96,8 @@ describe("dashboard device is kind web", () => {
   it("mints a web device, which gets call/link hand-offs only when no phone is paired (WEBAPP.md §7)", async () => {
     const deps = makeDeps();
     setDeps(deps);
-    const token = await dashboardDeviceToken(deps, key);
-    const dev = await deps.repos.devices.findByToken(token);
-    expect(dev).toMatchObject({ kind: "web", name: DASHBOARD_DEVICE_NAME });
+    const dev = await sessionWebDevice(deps, browserSession(), "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Chrome/130.0 Safari/537.36", { key });
+    expect(dev).toMatchObject({ kind: "web", name: "Chrome on Mac" });
 
     // A watch asks for a call while only the dashboard exists: it waits in the browser.
     const watch = await pairDevice(deps, "watch");
@@ -118,20 +124,21 @@ describe("dashboard device is kind web", () => {
     expect(await deps.repos.commands.pendingFor(dev!.id)).toHaveLength(2);
   });
 
-  it("retires a legacy phone-kind dashboard device and replaces it with a web one", async () => {
+  it("retires a legacy phone-kind dashboard device when a browser gets its own web device", async () => {
     const deps = makeDeps();
     setDeps(deps);
     // What earlier builds stored: a "phone" device and its encrypted token.
     const legacy = await deps.repos.devices.create("phone", DASHBOARD_DEVICE_NAME);
     await deps.kv.set(`${deps.tenant.prefix}:dashboard:device-token`, encrypt(legacy.token, key, "dashboard-device-token"));
 
-    const token = await dashboardDeviceToken(deps, key);
-    expect(token).not.toBe(legacy.token);
+    const s = browserSession();
+    const web = await sessionWebDevice(deps, s, null, { key });
     expect(await deps.repos.devices.findByToken(legacy.token)).toBeNull();
     expect((await deps.repos.devices.get(legacy.device.id))?.revoked).toBe(true);
-    expect(await deps.repos.devices.findByToken(token)).toMatchObject({ kind: "web" });
+    expect(web).toMatchObject({ kind: "web" });
+    expect(await deps.kv.get(`${deps.tenant.prefix}:dashboard:device-token`)).toBeNull();
     // Stable afterwards.
-    expect(await dashboardDeviceToken(deps, key)).toBe(token);
+    expect((await sessionWebDevice(deps, s, null, { key })).id).toBe(web.id);
     const live = (await deps.repos.devices.list()).filter((d) => !d.revoked);
     expect(live).toHaveLength(1);
   });
@@ -144,8 +151,8 @@ describe("dashboard device is kind web", () => {
     await deps.kv.set(`${deps.tenant.prefix}:dashboard:device-token`, encrypt(legacy.token, randomBytes(32), "dashboard-device-token"));
     const realPhone = await pairDevice(deps, "phone");
 
-    const token = await dashboardDeviceToken(deps, key);
-    expect(await deps.repos.devices.findByToken(token)).toMatchObject({ kind: "web" });
+    const web = await sessionWebDevice(deps, browserSession(), null, { key });
+    expect(web).toMatchObject({ kind: "web" });
     expect((await deps.repos.devices.get(legacy.device.id))?.revoked).toBe(true);
     // A real phone is untouched.
     expect(await deps.repos.devices.findByToken(realPhone.token)).not.toBeNull();

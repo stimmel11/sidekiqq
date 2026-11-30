@@ -8,7 +8,7 @@ import { resolveTarget } from "@/lib/commands";
 import { checkNumber, checkOpenUrl, handoffLink } from "@/lib/commands/links";
 import { handoffCapability } from "@/lib/connectors/handoff";
 import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
-import { dashboardDeviceToken } from "@/lib/dashboard/web-device";
+import { sessionWebDevice } from "@/lib/dashboard/web-device";
 import { ackHandoff, fetchHandoffs, mergeHandoffs } from "@/lib/handoffs/browser-api";
 import type { DeviceRecord } from "@/lib/models";
 import { middleware } from "@/middleware";
@@ -35,13 +35,20 @@ afterEach(() => {
   delete process.env.TOKEN_ENCRYPTION_KEY;
 });
 
+// One browser per test: every request reuses this session, so it maps to one `web` device.
+let SESSION: { value: string; expiresAt: Date; nonce: string };
+beforeEach(async () => {
+  const t = await signSession(SESSION_SECRET);
+  SESSION = { ...t, nonce: t.value.split(".")[2]! };
+});
+
 async function cookie(): Promise<string> {
-  return `${SESSION_COOKIE}=${(await signSession(SESSION_SECRET)).value}`;
+  return `${SESSION_COOKIE}=${SESSION.value}`;
 }
 
+/** This test browser's `web` device (what the session cookie above acts as). */
 async function webDevice(deps: TestDeps): Promise<DeviceRecord> {
-  const token = await dashboardDeviceToken(deps, KEY);
-  return (await deps.repos.devices.findByToken(token))!;
+  return sessionWebDevice(deps, SESSION, "Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile Safari/537.36", { key: KEY });
 }
 
 describe("handoffLink (browser re-check, WEBAPP.md §7)", () => {

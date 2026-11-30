@@ -5,9 +5,9 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ListRow } from "@/components/ui/ListRow";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getDeps } from "@/lib/deps";
-import { DASHBOARD_DEVICE_NAME } from "@/lib/dashboard/web-device";
+import { findSessionWebDeviceId } from "@/lib/dashboard/web-device";
 import { formatDateTime } from "@/lib/dashboard/format";
-import { requireOwnerSession } from "@/lib/dashboard/owner";
+import { currentSession, requireOwnerSession } from "@/lib/dashboard/owner";
 import { PairCode } from "./PairCode";
 
 export const metadata: Metadata = { title: "Devices" };
@@ -19,8 +19,12 @@ export default async function DevicesPage() {
   await requireOwnerSession();
   let devices: Awaited<ReturnType<ReturnType<typeof getDeps>["repos"]["devices"]["list"]>> = [];
   let listError = false;
+  let thisBrowserId: string | null = null;
   try {
-    devices = (await getDeps().repos.devices.list()).filter((d) => !d.revoked);
+    const deps = getDeps();
+    devices = (await deps.repos.devices.list()).filter((d) => !d.revoked);
+    const session = await currentSession();
+    thisBrowserId = session ? await findSessionWebDeviceId(deps, session).catch(() => null) : null;
   } catch {
     listError = true;
   }
@@ -47,7 +51,7 @@ export default async function DevicesPage() {
               badges={
                 <>
                   <Tag>{KIND_LABEL[d.kind] ?? d.kind}</Tag>
-                  {d.name === DASHBOARD_DEVICE_NAME && <Tag tone="accent">this dashboard</Tag>}
+                  {d.id === thisBrowserId && <Tag tone="accent">this browser</Tag>}
                   {d.fcmToken && <Tag tone="success">alerts on</Tag>}
                 </>
               }

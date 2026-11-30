@@ -101,7 +101,8 @@ describe("session principal on /api/ask", () => {
     expect(llm.calls).toHaveLength(1);
     const web = (await deps.repos.devices.list()).filter((d) => !d.revoked);
     expect(web).toHaveLength(1);
-    expect(web[0]).toMatchObject({ kind: "web", name: DASHBOARD_DEVICE_NAME });
+    expect(web[0]).toMatchObject({ kind: "web" });
+    expect(web[0]!.name).not.toBe(DASHBOARD_DEVICE_NAME);
     // The tools run as that device: the route passes its real id and kind to runAsk.
     expect(vi.mocked(runAsk)).toHaveBeenCalledOnce();
     expect(vi.mocked(runAsk).mock.calls[0]![2]).toEqual({ deviceId: web[0]!.id, deviceKind: "web" });

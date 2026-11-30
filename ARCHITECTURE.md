@@ -35,8 +35,9 @@ Exception (web app slices 2c-i, 2c-ii-a and 4, `withPrincipal`): `GET /api/draft
 `POST /api/commitments/:id/complete`, `GET /api/commands` and `POST /api/commands/:id/ack` also accept the owner's dashboard session cookie when no `Authorization` header
 is sent (any `Authorization` header means a device token only; a bad one is 401, never a cookie fallback). A
 session write must be same-origin: `Sec-Fetch-Site: same-origin` and/or `Origin` equal to the brain's origin (or the configured `APP_URL` origin);
-both headers missing, or either one cross-site, is 403 `cross_site`. The session acts as the owner's `web`
-device ("approved on web"), so `/api/ask` with a session accepts only `"device": "web"` (400 `device_mismatch`).
+both headers missing, or either one cross-site, is 403 `cross_site`. The session acts as that browser's own `web`
+device (one per sign-in, named from the User-Agent, e.g. "Chrome on Android"; signing out or revoking that device makes
+its cookie 401 on these routes) ("approved on web"), so `/api/ask` with a session accepts only `"device": "web"` (400 `device_mismatch`).
 `POST /api/commands` stays device-token only.
 
 | Method | Path | Body | Returns |
