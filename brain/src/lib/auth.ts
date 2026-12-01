@@ -6,6 +6,7 @@ import { bearerToken, errorResponse, HttpError } from "./http";
 import type { DeviceRecord } from "./models";
 import { readSession, SESSION_COOKIE, sessionSecretFromEnv } from "./dashboard/session";
 import { SessionEndedError, sessionNotEnded, sessionWebDevice } from "./dashboard/web-device";
+import { ownerTenantDeps, resolveDeviceToken, type ResolvedDevice } from "./tenancy";
 
 /**
  * Auth middleware for route handlers. Next's edge `middleware.ts` only checks that a
@@ -13,14 +14,22 @@ import { SessionEndedError, sessionNotEnded, sessionWebDevice } from "./dashboar
  * happens here in the Node runtime.
  */
 
-export async function authenticateDevice(req: Request, deps: Deps = getDeps()): Promise<DeviceRecord> {
+/**
+ * Device-token auth that also resolves the token's tenant (accounts A2-i, see lib/tenancy.ts).
+ * `base` is the platform plus the owner's legacy scope; the returned deps are the tenant's own.
+ */
+export async function resolveDevice(req: Request, base: Deps = getDeps()): Promise<ResolvedDevice> {
   const token = bearerToken(req);
   if (!token) throw new HttpError(401, "Missing bearer token", "unauthorized");
   if (token.length > 512) throw new HttpError(401, "Invalid token", "unauthorized");
-  const device = await deps.repos.devices.findByToken(token);
-  if (!device) throw new HttpError(401, "Invalid or revoked device token", "unauthorized");
-  deps.repos.devices.touch(device.id).catch(() => undefined);
-  return device;
+  const resolved = await resolveDeviceToken(base, token);
+  if (!resolved) throw new HttpError(401, "Invalid or revoked device token", "unauthorized");
+  resolved.deps.repos.devices.touch(resolved.device.id).catch(() => undefined);
+  return resolved;
+}
+
+export async function authenticateDevice(req: Request, deps: Deps = getDeps()): Promise<DeviceRecord> {
+  return (await resolveDevice(req, deps)).device;
 }
 
 export function isOwnerSecret(candidate: string | null | undefined): boolean {
@@ -97,8 +106,11 @@ function appOrigin(): string | null {
   }
 }
 
-/** Who is calling a device route: a paired device's token, or the owner's dashboard session. */
-export type Principal = { via: "device" | "session"; device: DeviceRecord };
+/**
+ * Who is calling a device route: a paired device's token, or the owner's dashboard session, plus
+ * the deps of the tenant it belongs to (accounts A2-i). Handlers must use these deps, never getDeps().
+ */
+export type Principal = { via: "device" | "session"; device: DeviceRecord; deps: Deps };
 
 /**
  * `withPrincipal` auth (docs/WEBAPP.md §4.2). An `Authorization` header means a device token and
@@ -112,20 +124,25 @@ export async function authenticatePrincipal(
   deps: Deps = getDeps(),
   opts: { env?: Record<string, string | undefined>; key?: Buffer } = {},
 ): Promise<Principal> {
-  if (req.headers.has("authorization")) return { via: "device", device: await authenticateDevice(req, deps) };
+  if (req.headers.has("authorization")) {
+    const resolved = await resolveDevice(req, deps);
+    return { via: "device", ...resolved };
+  }
   const session = await readSession(cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(opts.env ?? process.env));
   if (!session) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
   requireSameOrigin(req);
+  // Dashboard sessions are owner-only until Google sign-in (A3).
+  const owner = await ownerTenantDeps(deps);
   let device: DeviceRecord;
   try {
     // This browser's own `web` device (one per sign-in, docs/WEBAPP.md §4.2).
-    device = await sessionWebDevice(deps, session, req.headers.get("user-agent"), { key: opts.key });
+    device = await sessionWebDevice(owner, session, req.headers.get("user-agent"), { key: opts.key });
   } catch (err) {
     if (err instanceof SessionEndedError) throw new HttpError(401, "This session was signed out. Sign in again.", "unauthorized");
     throw err;
   }
-  deps.repos.devices.touch(device.id).catch(() => undefined);
-  return { via: "session", device };
+  owner.repos.devices.touch(device.id).catch(() => undefined);
+  return { via: "session", device, deps: owner };
 }
 
 /** Vercel Cron sends `Authorization: Bearer $CRON_SECRET`; `X-Cron-Secret` is accepted for manual runs. */
@@ -147,8 +164,7 @@ export function withDevice<P = Record<string, never>>(
 ) {
   return async (req: NextRequest, ctx: RouteCtx<P>): Promise<Response> => {
     try {
-      const deps = getDeps();
-      const device = await authenticateDevice(req, deps);
+      const { device, deps } = await resolveDevice(req, getDeps());
       const params = ctx?.params ? await ctx.params : ({} as P);
       return await handler(req, { device, deps, params });
     } catch (err) {
@@ -167,10 +183,9 @@ export function withPrincipal<P = Record<string, never>>(
 ) {
   return async (req: NextRequest, ctx: RouteCtx<P>): Promise<Response> => {
     try {
-      const deps = getDeps();
-      const principal = await authenticatePrincipal(req, deps);
+      const principal = await authenticatePrincipal(req, getDeps());
       const params = ctx?.params ? await ctx.params : ({} as P);
-      return await handler(req, { device: principal.device, principal, deps, params });
+      return await handler(req, { device: principal.device, principal, deps: principal.deps, params });
     } catch (err) {
       return errorResponse(err);
     }

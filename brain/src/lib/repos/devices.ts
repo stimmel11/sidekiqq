@@ -3,19 +3,28 @@ import { DeviceRecordSchema, type DeviceKind, type DeviceRecord } from "../model
 import { randomToken, sha256 } from "../crypto";
 import { newId } from "../util";
 import { Collection } from "./collection";
+import { DeviceTokenIndex } from "../platform/device-tokens";
 
 /**
  * Paired devices. Only a SHA-256 hash of each bearer token is stored; a lookup index
  * `<prefix>:devtok:<hash>` -> deviceId makes auth O(1).
+ *
+ * Accounts A2-i: when the repo knows its tenant id, `create` also writes the global
+ * `g:devtok:<hash>` → `{ tenantId, deviceId }` entry that tells auth which tenant a token belongs
+ * to, and `revoke` always removes that entry if it still points at this device.
  */
 export class DevicesRepo {
   private readonly col: Collection<DeviceRecord>;
+  private readonly tokens: DeviceTokenIndex;
   constructor(
     private readonly kv: KV,
     private readonly prefix: string,
     private readonly clock: () => Date = () => new Date(),
+    /** This repo's tenant; null for the legacy owner scope before its tenant id is known. */
+    private readonly tenantId: string | null = null,
   ) {
     this.col = new Collection(kv, prefix, "devices", DeviceRecordSchema);
+    this.tokens = new DeviceTokenIndex(kv);
   }
 
   private tokenKey(hash: string) {
@@ -35,6 +44,7 @@ export class DevicesRepo {
       revoked: false,
     });
     await this.kv.set(this.tokenKey(tokenHash), device.id);
+    if (this.tenantId) await this.tokens.put(tokenHash, { tenantId: this.tenantId, deviceId: device.id });
     return { device, token };
   }
 
@@ -91,6 +101,7 @@ export class DevicesRepo {
     if (!d) return false;
     await this.col.put({ ...d, revoked: true });
     await this.kv.del(this.tokenKey(d.tokenHash));
+    await this.tokens.delIfMatches(d.tokenHash, { deviceId: d.id, tenantId: this.tenantId });
     return true;
   }
 

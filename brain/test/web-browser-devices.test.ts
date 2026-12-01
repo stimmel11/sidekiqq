@@ -104,6 +104,9 @@ describe("one web device per browser", () => {
   it("concurrent first requests from one browser end with one live device", async () => {
     const deps = makeDeps();
     const b = await browser();
+    // The owner tenant record already exists (as after the first sign-in), so every request takes
+    // the same path to sessionWebDevice and the race below really happens.
+    await deps.tenants.ensureOwnerTenant();
     // Slow reads, so every request sees "no device yet" before any of them writes.
     const get = deps.kv.get.bind(deps.kv);
     deps.kv.get = async (k: string) => {

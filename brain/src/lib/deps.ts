@@ -127,6 +127,7 @@ export function tenantDeps(platform: PlatformDeps, tenant: TenantScope): TenantD
   const repos = createRepos(kv, {
     prefix,
     clock,
+    tenantId: tenant.id,
     conversationTtlSeconds: config.conversationTtlSeconds(),
     conversationMaxMessages: config.conversationMaxMessages(),
     alertRetentionDays: config.alertLogDays(),
