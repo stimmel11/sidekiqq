@@ -44,7 +44,16 @@ export class DevicesRepo {
       revoked: false,
     });
     await this.kv.set(this.tokenKey(tokenHash), device.id);
-    if (this.tenantId) await this.tokens.put(tokenHash, { tenantId: this.tenantId, deviceId: device.id });
+    if (this.tenantId) {
+      try {
+        await this.tokens.put(tokenHash, { tenantId: this.tenantId, deviceId: device.id });
+      } catch (err) {
+        // Don't leave a live device behind whose token was never handed out.
+        await this.col.put({ ...device, revoked: true }).catch(() => undefined);
+        await this.kv.del(this.tokenKey(tokenHash)).catch(() => undefined);
+        throw err;
+      }
+    }
     return { device, token };
   }
 

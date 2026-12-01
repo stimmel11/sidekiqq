@@ -2,6 +2,7 @@ import { sha256 } from "./crypto";
 import { tenantDeps, type Deps } from "./deps";
 import type { DeviceRecord } from "./models";
 import { DeviceTokenIndex } from "./platform/device-tokens";
+import { legacyOwnerPrefix } from "./platform/keys";
 import type { TenantRecord } from "./platform/tenants";
 import { DevicesRepo } from "./repos/devices";
 
@@ -9,7 +10,8 @@ import { DevicesRepo } from "./repos/devices";
  * Accounts slice A2-i (docs/WEBAPP.md §3.1–3.2, §4): resolve the tenant a request belongs to.
  *
  * `base` is the platform plus the owner's legacy scope (what getDeps() returns). Device tokens are
- * looked up in the global `g:devtok` index first; a token with no global entry falls back to the
+ * looked up in the global `g:devtok` index first; a token with no usable global entry (missing, or
+ * failing the tenant/device checks) falls back to the
  * legacy owner index (`<legacy prefix>:devtok:<hash>`) for the owner tenant only, and the global
  * entry is backfilled so the fallback runs once per device. Dashboard sessions are owner-only until
  * Google sign-in (A3), so they resolve to the owner tenant.
@@ -19,35 +21,54 @@ import { DevicesRepo } from "./repos/devices";
  * owner tenant id attached.
  */
 
-/** Owner tenant id per base deps object. The id is claimed once with SET NX and never changes. */
-const ownerIds = new WeakMap<Deps, string>();
+/** Owner tenant record per base deps object. The id is claimed once with SET NX and never changes. */
+const owners = new WeakMap<Deps, TenantRecord>();
+/** When the owner record was last found unreadable, per base: retried after OWNER_RETRY_MS, logged once per window. */
+const ownerFailures = new WeakMap<Deps, number>();
+const OWNER_RETRY_MS = 60_000;
 
-async function ownerTenantId(base: Deps): Promise<string | null> {
-  if (base.tenant.id) return base.tenant.id;
-  const cached = ownerIds.get(base);
+async function ownerRecord(base: Deps): Promise<TenantRecord | null> {
+  const cached = owners.get(base);
   if (cached) return cached;
+  const failedAt = ownerFailures.get(base);
+  if (failedAt !== undefined && Date.now() - failedAt < OWNER_RETRY_MS) return null;
   try {
-    const id = (await base.tenants.ensureOwnerTenant()).id;
-    ownerIds.set(base, id);
-    return id;
+    const record = await base.tenants.ensureOwnerTenant();
+    owners.set(base, record);
+    ownerFailures.delete(base);
+    return record;
   } catch (err) {
     // Same stance as owner sign-in (A1): a broken owner record is logged, and the owner keeps
     // working on the legacy scope (no tenant id, so nothing is written to the global index).
-    console.error("[tenancy] owner tenant unavailable; using the legacy owner scope", err);
+    ownerFailures.set(base, Date.now());
+    console.error("[tenancy] owner tenant unavailable; using the legacy owner scope for a minute", err);
     return null;
   }
 }
 
-/** The owner tenant: `base` with the owner tenant id attached (or `base` unchanged if the record is unavailable). */
+async function ownerTenantId(base: Deps): Promise<string | null> {
+  if (base.tenant.id) return base.tenant.id;
+  return (await ownerRecord(base))?.id ?? null;
+}
+
+/**
+ * The owner tenant. While its record still names the legacy prefix (always, until the optional
+ * §3.2 move), that is `base` with the owner tenant id attached; once the record names its own
+ * `t:` prefix, fresh deps are built from the record. `base` unchanged if the record is unavailable.
+ */
 export async function ownerTenantDeps(base: Deps): Promise<Deps> {
   if (base.tenant.id) return base;
-  const id = await ownerTenantId(base);
-  if (!id) return base;
+  const record = await ownerRecord(base);
+  if (!record) return base;
+  if (record.prefix !== legacyOwnerPrefix()) {
+    return { ...base, ...tenantDeps(base, { id: record.id, prefix: record.prefix }) };
+  }
   return {
     ...base,
-    tenant: { id, prefix: base.tenant.prefix },
+    tenant: { id: record.id, prefix: base.tenant.prefix },
     // Devices created for the owner (pairing, browser sign-in) also write the global token index.
-    repos: { ...base.repos, devices: new DevicesRepo(base.kv, base.tenant.prefix, base.clock, id) },
+    // (connectors()/senders() still close over `base`, whose tenant.id is null: same prefix.)
+    repos: { ...base.repos, devices: new DevicesRepo(base.kv, base.tenant.prefix, base.clock, record.id) },
   };
 }
 
@@ -98,10 +119,16 @@ export async function resolveDeviceToken(base: Deps, token: string): Promise<Res
   if (!device) return null;
   const deps = await ownerTenantDeps(base);
   if (deps.tenant.id) {
-    // NX: never repoint an entry that already exists (e.g. a stale one for a revoked device).
-    await index.put(tokenHash, { tenantId: deps.tenant.id, deviceId: device.id }, { nx: true }).catch((err) => {
+    // Backfill so the fallback runs once. A missing or unreadable entry, or one naming this same
+    // device under another tenant (it failed the checks above), is replaced; an entry for any
+    // other device is never repointed.
+    const tenantId = deps.tenant.id;
+    try {
+      const existing = await index.get(tokenHash);
+      if (existing === null || existing.deviceId === device.id) await index.put(tokenHash, { tenantId, deviceId: device.id });
+    } catch (err) {
       console.error("[tenancy] device-token backfill failed", err);
-    });
+    }
   }
   return { device, deps };
 }

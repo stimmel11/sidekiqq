@@ -38,8 +38,9 @@ import { speechSynthesizerFromEnv, type SpeechSynthesizer } from "./tts";
  * - `TenantDeps`: everything built from one tenant's key prefix (repos, connections, connectors,
  *   senders, Web Push subscriptions). Built by `tenantDeps(platform, tenant)`.
  *
- * Until principals resolve a tenant (A2), routes still call getDeps(), which is the owner
- * tenant on the legacy prefix: exactly the keys used before the split. Tests call setDeps().
+ * getDeps() is the owner tenant on the legacy prefix: exactly the keys used before the split.
+ * Since A2-i, withDevice/withPrincipal resolve the caller's tenant from it (lib/tenancy.ts) and
+ * hand handlers that tenant's deps; owner-only routes and dashboard pages still use getDeps(). Tests call setDeps().
  * Everything that needs a secret is constructed lazily so unrelated routes keep working
  * (and `next build` succeeds) when a given integration isn't configured.
  */

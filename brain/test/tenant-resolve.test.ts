@@ -8,6 +8,9 @@ import { DeviceTokenIndex } from "@/lib/platform/device-tokens";
 import { globalKey } from "@/lib/platform/keys";
 import { customerTenantDeps, ownerTenantDeps, resolveDeviceToken } from "@/lib/tenancy";
 import { GET as listCommitments } from "@/app/api/commitments/route";
+import { POST as completeCommitment } from "@/app/api/commitments/[id]/complete/route";
+import { endWebSession } from "@/lib/dashboard/web-device";
+import { tenantPrefixFor } from "@/lib/platform/keys";
 import { GET as listFollowups } from "@/app/api/followups/route";
 import { POST as discard } from "@/app/api/drafts/[id]/discard/route";
 import { POST as pair } from "@/app/api/devices/pair/route";
@@ -173,7 +176,84 @@ describe("owner devices", () => {
   });
 });
 
+describe("review follow-ups", () => {
+  it("retries an unreadable owner record at most once a minute instead of on every request", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const { token } = await deps.repos.devices.create("phone");
+    await deps.kv.set(globalKey("owner"), "garbage");
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const ensure = vi.spyOn(deps.tenants, "ensureOwnerTenant");
+    for (let i = 0; i < 3; i++) expect((await commitmentsAs(token)).status).toBe(200);
+    expect(ensure).toHaveBeenCalledTimes(1);
+    expect(err).toHaveBeenCalledTimes(1);
+  });
+
+  it("builds the owner's deps from its record once the owner has moved off the legacy prefix", async () => {
+    const deps = makeDeps();
+    const rec = await deps.tenants.ensureOwnerTenant();
+    // As after the optional §3.2 move: the record now names the owner's own t: prefix.
+    await deps.kv.set(globalKey("tenant", rec.id), JSON.stringify({ ...rec, prefix: tenantPrefixFor(rec.id) }));
+    const owner = await ownerTenantDeps(deps);
+    expect(owner.tenant).toEqual({ id: rec.id, prefix: tenantPrefixFor(rec.id) });
+    await owner.repos.commitments.add(commitment("Moved item"));
+    expect(await deps.repos.commitments.list("all")).toEqual([]);
+  });
+
+  it("repairs an unreadable global entry for a live owner device, so the fallback runs once", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const { token, device } = await deps.repos.devices.create("phone");
+    await deps.kv.set(devtokKey(token), "{broken");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await commitmentsAs(token)).status).toBe(200);
+    expect(await entry(deps, token)).toEqual({ tenantId: await deps.tenants.ownerTenantId(), deviceId: device.id });
+  });
+
+  it("revokes the new device when the global index write fails", async () => {
+    const deps = makeDeps();
+    const owner = await ownerTenantDeps(deps);
+    vi.spyOn(DeviceTokenIndex.prototype, "put").mockRejectedValueOnce(new Error("kv down"));
+    await expect(owner.repos.devices.create("phone")).rejects.toThrow(/kv down/);
+    const all = await deps.repos.devices.list();
+    expect(all).toHaveLength(1);
+    expect(all[0]!.revoked).toBe(true);
+    expect(deps.kv.keys().filter((k) => k.startsWith("t:devtok:"))).toEqual([]);
+  });
+
+  it("signing a browser out through the legacy scope removes its device's global entry", async () => {
+    const deps = makeDeps();
+    const t = await signSession(SESSION_SECRET);
+    const session = (await readSession(t.value, SESSION_SECRET))!;
+    const p = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: `${SESSION_COOKIE}=${t.value}` } }), deps, { key: KEY });
+    const index = new DeviceTokenIndex(deps.kv);
+    expect(await index.get(p.device.tokenHash)).not.toBeNull();
+    await endWebSession(deps, session, { key: KEY });
+    expect(await index.get(p.device.tokenHash)).toBeNull();
+  });
+});
+
 describe("customer tenants", () => {
+  it("a customer's write lands under the customer's prefix and can't touch the owner's records", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const { record, cdeps } = await customer(deps);
+    const { token } = await cdeps.repos.devices.create("phone");
+    const mine = (await cdeps.repos.commitments.add(commitment("Customer item"))).commitment;
+    const owners = (await deps.repos.commitments.add(commitment("Owner item"))).commitment;
+    const ok = await completeCommitment(req("POST", `/api/commitments/${mine.id}/complete`, { token }), params({ id: mine.id }));
+    expect(ok.status).toBe(200);
+    expect((await cdeps.repos.commitments.list("all")).find((c) => c.what === "Customer item")).toMatchObject({ status: "done" });
+    const refused = await completeCommitment(req("POST", `/api/commitments/${owners.id}/complete`, { token }), params({ id: owners.id }));
+    expect(refused.status).toBe(404);
+    expect((await deps.repos.commitments.list("all")).find((c) => c.what === "Owner item")).toMatchObject({ status: "open" });
+    // Everything the customer's requests wrote is under its own prefix or the platform's g: keys.
+    for (const k of deps.kv.keys()) {
+      if (k.startsWith("t:")) continue; // the owner's test prefix
+      expect(k.startsWith(`${record.prefix}:`) || k.startsWith("sk:g:")).toBe(true);
+    }
+  });
+
   it("a customer's token reads only the customer's prefix", async () => {
     const deps = makeDeps();
     setDeps(deps);
