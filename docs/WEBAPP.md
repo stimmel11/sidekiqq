@@ -584,9 +584,25 @@ Multi-tenant accounts (before any second customer):
   `g:rl:login:<sha256(ip)>`; scan lock is `<tenant prefix>:lock:scan` (unchanged key for the
   owner). Static tests: only the keys module reads `REDIS_PREFIX` (temporary exception
   `lib/dashboard/device-bridge.ts`, removed with the bridge in 2c-ii-b-ii); no key builder uses `t`/`g` as a
-  first segment. Routes still use `getDeps()`; A2 resolves the tenant from the principal.
+  first segment. Routes still use `getDeps()`; A2 resolves the tenant from the principal (device routes do since A2-i).
 - **A2** Global indexes (`g:devtok` with owner fallback, `g:pair`, `g:oauth`, `g:ticket`,
   `g:push`, `g:fcm`); `withPrincipal` resolves the tenant; delete the legacy Google aliases.
+  **A2-i done 2026-12-01 (`crew/devtok-index`):** `lib/platform/device-tokens.ts`
+  (`g:devtok:<sha256(token)>` → `{ tenantId, deviceId }`; NX backfill never repoints; revoke
+  deletes only an entry that still names this device/tenant); `DevicesRepo` writes it when its
+  tenant id is known and still writes the per-prefix index (rollback-safe; drop it in a later
+  slice). `lib/tenancy.ts`: `resolveDeviceToken` reads the global entry, loads the tenant record
+  (unknown, `deleting` or mismatched → refused), then checks the device record's `revoked` and
+  token hash under that tenant's prefix, so an entry alone never authenticates; on a miss or failed
+  check it falls back to the legacy owner index only and backfills (repairing an unreadable entry or
+  one for the same device, never repointing another device's). `withDevice`/`withPrincipal` hand handlers the
+  resolved tenant's deps (`Principal.deps`); sessions resolve to the owner tenant (`ownerTenantDeps`:
+  owner record cached per process; legacy scope, retried after 60 s, if it is unreadable; built from
+  the record once the owner is moved off the legacy prefix); pairing creates
+  owner devices through the owner tenant. Remaining A2: `g:pair`, `g:oauth`/`g:ticket`,
+  `g:push`/`g:fcm`, then delete `/api/google/connect`. `/api/google/callback` is the registered
+  Google redirect URI, so deleting it needs the owner to change the URI in Google Cloud first
+  (`[needs-human]`).
 - **A3** Google sign-in, invite codes, v2 sessions, per-tenant profile, session-auth
   pair-code, platform connector-request queue.
 - **A4** Tenant DEKs and v2 connection AAD.

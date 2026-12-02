@@ -38,6 +38,8 @@ export interface RepoOptions {
   /** Days of proactive alerts kept for polling devices. Default 7. */
   alertRetentionDays?: number;
   clock?: () => Date;
+  /** The tenant these repos belong to (accounts A2-i); devices then write the global token index. */
+  tenantId?: string | null;
 }
 
 export function createRepos(kv: KV, o: RepoOptions): Repos {
@@ -49,7 +51,7 @@ export function createRepos(kv: KV, o: RepoOptions): Repos {
     timeline: new TimelineRepo(kv, o.prefix, clock),
     decisions: new DecisionsRepo(kv, o.prefix, clock),
     drafts: new DraftsRepo(kv, o.prefix, clock),
-    devices: new DevicesRepo(kv, o.prefix, clock),
+    devices: new DevicesRepo(kv, o.prefix, clock, o.tenantId ?? null),
     conversations: new ConversationsRepo(kv, o.prefix, o.conversationTtlSeconds, o.conversationMaxMessages),
     pairing: new PairingRepo(kv, o.prefix),
     state: new StateRepo(kv, o.prefix),

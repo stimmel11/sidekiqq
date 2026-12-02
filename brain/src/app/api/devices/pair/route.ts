@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { errorResponse, HttpError, json, parseJson, clientIp } from "@/lib/http";
 import { getDeps } from "@/lib/deps";
+import { ownerTenantDeps } from "@/lib/tenancy";
 import { PairableDeviceKindSchema } from "@/lib/models";
 
 export const runtime = "nodejs";
@@ -30,7 +31,10 @@ export async function POST(req: Request): Promise<Response> {
     const consumed = await deps.repos.pairing.consume(body.code);
     if (!consumed) throw new HttpError(401, "Invalid or expired pairing code", "invalid_code");
 
-    const { device, token } = await deps.repos.devices.create(body.device, body.name ?? consumed.label ?? undefined);
+    // Pairing codes are the owner's until codes carry a tenant (`g:pair`, A2/A3). The owner tenant's
+    // devices repo also writes the global token index (`g:devtok`).
+    const owner = await ownerTenantDeps(deps);
+    const { device, token } = await owner.repos.devices.create(body.device, body.name ?? consumed.label ?? undefined);
     return json({ token, deviceId: device.id, device: device.kind });
   } catch (err) {
     return errorResponse(err);
