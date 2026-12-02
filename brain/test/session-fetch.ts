@@ -7,6 +7,7 @@ import { POST as complete } from "@/app/api/commitments/[id]/complete/route";
 import { POST as ask } from "@/app/api/ask/route";
 import { POST as transcribe } from "@/app/api/transcribe/route";
 import { POST as speak } from "@/app/api/speak/route";
+import { POST as registerPost, DELETE as registerDelete } from "@/app/api/devices/register/route";
 import { middleware } from "@/middleware";
 
 /**
@@ -26,6 +27,7 @@ const ROUTES: [RegExp, Handler][] = [
   [/^\/api\/(transcribe)$/, transcribe as unknown as Handler],
   [/^\/api\/(speak)$/, speak as unknown as Handler],
 ];
+const REGISTER = /^\/api\/devices\/register$/;
 
 export async function sessionFetch(opts: { secret?: string; headers?: Record<string, string> } = {}): Promise<SessionFetch> {
   const cookie = `${SESSION_COOKIE}=${(await signSession(opts.secret ?? process.env.SESSION_SECRET!)).value}`;
@@ -40,6 +42,11 @@ export async function sessionFetch(opts: { secret?: string; headers?: Record<str
     const req = new NextRequest(new URL(path, "http://localhost:3000"), { method: init.method, headers, ...(init.body != null ? { body: init.body } : {}) });
     const gate = await middleware(req);
     if (!gate.headers.has("x-middleware-next")) return gate;
+    if (REGISTER.test(new URL(path, "http://localhost:3000").pathname)) {
+      const h = init.method === "DELETE" ? registerDelete : init.method === "POST" ? registerPost : null;
+      if (!h) return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405 });
+      return (h as unknown as Handler)(req, { params: Promise.resolve({}) });
+    }
     for (const [re, handler] of ROUTES) {
       const m = re.exec(new URL(path, "http://localhost:3000").pathname);
       if (m) return handler(req, { params: Promise.resolve(/^\/api\/(ask|transcribe|speak)$/.test(m[0]) ? ({} as Record<string, string>) : { id: decodeURIComponent(m[1]!) }) });

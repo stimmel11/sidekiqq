@@ -8,6 +8,7 @@ import { getDeps } from "@/lib/deps";
 import { findSessionWebDeviceId } from "@/lib/dashboard/web-device";
 import { formatDateTime } from "@/lib/dashboard/format";
 import { currentSession, requireOwnerSession } from "@/lib/dashboard/owner";
+import { AlertsToggle } from "./AlertsToggle";
 import { PairCode } from "./PairCode";
 
 export const metadata: Metadata = { title: "Devices" };
@@ -20,11 +21,27 @@ export default async function DevicesPage() {
   let devices: Awaited<ReturnType<ReturnType<typeof getDeps>["repos"]["devices"]["list"]>> = [];
   let listError = false;
   let thisBrowserId: string | null = null;
+  let vapidPublicKey: string | null = null;
+  const webAlertsOn = new Set<string>();
   try {
     const deps = getDeps();
+    try {
+      const sender = deps.webPush();
+      vapidPublicKey = sender.enabled ? sender.publicKey : null;
+    } catch {
+      vapidPublicKey = null; // bad VAPID config: no button, the device list still shows
+    }
     devices = (await deps.repos.devices.list()).filter((d) => !d.revoked);
     const session = await currentSession();
     thisBrowserId = session ? await findSessionWebDeviceId(deps, session).catch(() => null) : null;
+    // Which browsers hold a Web Push subscription (only a yes/no reaches the page, never the endpoint).
+    await Promise.all(
+      devices
+        .filter((d) => d.kind === "web")
+        .map(async (d) => {
+          if (await deps.webPushSubs.get(d.id).catch(() => null)) webAlertsOn.add(d.id);
+        }),
+    );
   } catch {
     listError = true;
   }
@@ -33,6 +50,9 @@ export default async function DevicesPage() {
   return (
     <>
       <PageHeader title="Devices" lede="Pair a phone, watch, glasses or medallion with a one-time code." />
+      <Card title="Alerts on this browser" className="mb-8">
+        <AlertsToggle vapidPublicKey={vapidPublicKey} serverHasSubscription={thisBrowserId !== null && webAlertsOn.has(thisBrowserId)} />
+      </Card>
       <Card title="Pair a device" className="mb-8">
         <PairCode />
       </Card>
@@ -52,7 +72,7 @@ export default async function DevicesPage() {
                 <>
                   <Tag>{KIND_LABEL[d.kind] ?? d.kind}</Tag>
                   {d.id === thisBrowserId && <Tag tone="accent">this browser</Tag>}
-                  {d.fcmToken && <Tag tone="success">alerts on</Tag>}
+                  {(d.fcmToken || webAlertsOn.has(d.id)) && <Tag tone="success">alerts on</Tag>}
                 </>
               }
               meta={
