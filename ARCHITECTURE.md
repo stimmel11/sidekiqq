@@ -30,9 +30,9 @@ the thinking.
 
 ## Brain API contract (all JSON, all require `Authorization: Bearer <device token>`)
 
-Exception (web app slices 2c-i, 2c-ii-a and 4, `withPrincipal`): `GET /api/drafts`, `POST /api/drafts/:id/approve`,
+Exception (web app slices 2c-i, 2c-ii-a, 3b-i and 4, `withPrincipal`): `GET /api/drafts`, `POST /api/drafts/:id/approve`,
 `POST /api/drafts/:id/discard`, `POST /api/ask`, `POST /api/transcribe`, `POST /api/speak`, `GET /api/commitments`,
-`POST /api/commitments/:id/complete`, `GET /api/commands` and `POST /api/commands/:id/ack` also accept the owner's dashboard session cookie when no `Authorization` header
+`POST /api/commitments/:id/complete`, `GET /api/commands`, `POST /api/commands/:id/ack`, `POST /api/devices/register` and `DELETE /api/devices/register` also accept the owner's dashboard session cookie when no `Authorization` header
 is sent (any `Authorization` header means a device token only; a bad one is 401, never a cookie fallback). A
 session write must be same-origin: `Sec-Fetch-Site: same-origin` and/or `Origin` equal to the brain's origin (or the configured `APP_URL` origin);
 both headers missing, or either one cross-site, is 403 `cross_site`. The session acts as that browser's own `web`
@@ -58,6 +58,7 @@ its cookie 401 on these routes) ("approved on web"), so `/api/ask` with a sessio
 | GET | /api/commands?limit=<1..50> | – | `{ "items": DeviceCommand[] }` — this device's pending, unexpired commands, oldest first. A command stays listed until acked or expired, so dedupe by `id` |
 | POST | /api/commands/:id/ack | `{ "result": "opened"\|"dismissed"\|"failed" }` | `{ "ok": true }`. Target device only (others get 404). Same result again is a no-op; a different one is 409; `opened` after `expiresAt` is 410 |
 | POST | /api/devices/register | `{ "transport"?: "fcm", "fcmToken": string, "device": string }` (native apps; `transport` defaults to `"fcm"`), or `{ "transport": "webpush", "subscription": { "endpoint": string, "keys": { "p256dh": string, "auth": string } } }` (`web` devices only) | `{ "ok": true }`. 400 `transport_not_allowed` (webpush from a non-`web` device, or FCM from a `web` device); 400 if the endpoint is not `https` on a browser push service (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`; no credentials or port); 503 `webpush_disabled` (VAPID not configured). A subscription belongs to one device; registering it elsewhere moves it |
+| DELETE | /api/devices/register | – | `{ "ok": true }`. Turns alerts off for the calling browser: forgets its Web Push subscription (idempotent; works with VAPID unset). `web` devices only (400 `transport_not_allowed` otherwise); native apps never call it |
 | POST | /api/cron/scan | (Vercel Cron, secret header) | scans the connected mailbox (Gmail, or Outlook when Gmail can't be read), extracts commitments, pushes alerts |
 
 `spoken` is a short (<= 2 sentences) version of `reply` for watch TTS and glasses audio.
