@@ -25,6 +25,8 @@ const PRINCIPAL_ROUTES = [
   /^\/api\/commands(\/[A-Za-z0-9_-]{1,64}\/ack)?$/,
   // Web Push on/off for this browser (POST/DELETE). Pairing routes stay out: a cookie alone gets 401 there.
   /^\/api\/devices\/register$/,
+  // GET /api/alerts: the web app's 60 s fallback while open (no other method is exported).
+  /^\/api\/alerts$/,
 ];
 const isPrincipalRoute = (p: string) => PRINCIPAL_ROUTES.some((r) => r.test(p));
 

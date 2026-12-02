@@ -8,6 +8,7 @@ import { POST as ask } from "@/app/api/ask/route";
 import { POST as transcribe } from "@/app/api/transcribe/route";
 import { POST as speak } from "@/app/api/speak/route";
 import { POST as registerPost, DELETE as registerDelete } from "@/app/api/devices/register/route";
+import { GET as alerts } from "@/app/api/alerts/route";
 import { middleware } from "@/middleware";
 
 /**
@@ -28,6 +29,7 @@ const ROUTES: [RegExp, Handler][] = [
   [/^\/api\/(speak)$/, speak as unknown as Handler],
 ];
 const REGISTER = /^\/api\/devices\/register$/;
+const ALERTS = /^\/api\/alerts$/;
 
 export async function sessionFetch(opts: { secret?: string; headers?: Record<string, string> } = {}): Promise<SessionFetch> {
   const cookie = `${SESSION_COOKIE}=${(await signSession(opts.secret ?? process.env.SESSION_SECRET!)).value}`;
@@ -46,6 +48,10 @@ export async function sessionFetch(opts: { secret?: string; headers?: Record<str
       const h = init.method === "DELETE" ? registerDelete : init.method === "POST" ? registerPost : null;
       if (!h) return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405 });
       return (h as unknown as Handler)(req, { params: Promise.resolve({}) });
+    }
+    if (ALERTS.test(new URL(path, "http://localhost:3000").pathname)) {
+      if ((init.method ?? "GET") !== "GET") return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405 });
+      return (alerts as unknown as Handler)(req, { params: Promise.resolve({}) });
     }
     for (const [re, handler] of ROUTES) {
       const m = re.exec(new URL(path, "http://localhost:3000").pathname);

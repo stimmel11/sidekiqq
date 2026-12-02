@@ -255,7 +255,8 @@ describe("middleware: the session cookie reaches the new withPrincipal routes on
       "/api/commands/cmd_1/ack/x",
       "/api/top5",
       "/api/brief",
-      "/api/alerts",
+      // GET /api/alerts takes the session since slice 3b-ii (test/web-alerts-fallback.test.ts).
+      "/api/alerts/x",
       "/api/followups",
       // /api/devices/register takes the session since slice 3b-i (test/web-push-alerts.test.ts); pairing never does.
       "/api/devices/register/x",
