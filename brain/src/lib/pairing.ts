@@ -16,15 +16,22 @@ import { depsForTenant, ownerTenantDeps } from "./tenancy";
 
 export type PairCode = { code: string; expiresAt: string };
 
-/** Mints a code for the tenant these deps belong to (legacy owner code when the tenant id is unknown). */
-export async function issuePairCode(deps: Deps, ttlSeconds: number, label?: string): Promise<PairCode> {
-  if (deps.tenant.id) return new PairCodeIndex(deps.kv, deps.clock).issue(deps.tenant.id, ttlSeconds, label);
-  return deps.repos.pairing.issue(ttlSeconds, label);
+/**
+ * Mints a code for the tenant `deps` belong to. `base` is getDeps() (platform + owner legacy scope):
+ * digits live in the owner's legacy store are skipped, and vice versa, so the two never clash.
+ * Deps without a tenant id get a legacy code, which is only allowed on the owner's legacy prefix
+ * (the only legacy prefix the pair route reads).
+ */
+export async function issuePairCode(base: Deps, deps: Deps, ttlSeconds: number, label?: string): Promise<PairCode> {
+  const index = new PairCodeIndex(base.kv, base.clock);
+  if (deps.tenant.id) return index.issue(deps.tenant.id, ttlSeconds, label, (code) => base.repos.pairing.has(code));
+  if (deps.tenant.prefix !== base.tenant.prefix) throw new Error("pairing code needs a tenant id");
+  return base.repos.pairing.issue(ttlSeconds, label, (code) => index.has(code));
 }
 
 /** Mints a code for the owner tenant (owner secret route and the owner dashboard). */
 export async function issueOwnerPairCode(base: Deps, ttlSeconds: number, label?: string): Promise<PairCode> {
-  return issuePairCode(await ownerTenantDeps(base), ttlSeconds, label);
+  return issuePairCode(base, await ownerTenantDeps(base), ttlSeconds, label);
 }
 
 /**

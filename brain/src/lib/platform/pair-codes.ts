@@ -17,6 +17,12 @@ import { globalKey, isTenantId } from "./keys";
  *
  * Six digits are shared by every tenant. Codes live 10 minutes by default and SET NX retries a
  * clash, so this is fine for now; a longer code comes with A3's session pair-code if needed.
+ * Each issuer also skips digits live in the other store (global vs. the owner's legacy key). The
+ * check and the write are two steps, so two issuers racing on the same random digits in the same
+ * moment could still clash; with 10^6 codes and minted codes this rare, that is accepted.
+ *
+ * There is no tenant → codes index. Account deletion (A7) doesn't need one: a code whose tenant
+ * is missing or not `active` pairs nothing, and every code expires within its TTL.
  */
 
 const EntrySchema = z.object({
@@ -27,6 +33,16 @@ export type PairCodeEntry = z.infer<typeof EntrySchema>;
 
 const CODE_RE = /^\d{6}$/;
 
+/** Random 6-digit codes. An object so tests can force a clash (vi.spyOn(pairCodes, "next")). */
+export const pairCodes = {
+  next(): string {
+    return randomInt(0, 1_000_000).toString().padStart(6, "0");
+  },
+};
+
+/** True when a code is already live in another store (the legacy owner key), so it must not be reused. */
+export type CodeTaken = (code: string) => Promise<boolean>;
+
 export class PairCodeIndex {
   constructor(private readonly kv: KV, private readonly clock: () => Date = () => new Date()) {}
 
@@ -34,11 +50,21 @@ export class PairCodeIndex {
     return globalKey("pair", sha256(code));
   }
 
-  /** Mints a one-time code for this tenant. Throws if five random codes in a row are taken. */
-  async issue(tenantId: string, ttlSeconds: number, label?: string): Promise<{ code: string; expiresAt: string }> {
+  /** True when a live global code has these digits. */
+  async has(code: string): Promise<boolean> {
+    return CODE_RE.test(code) && (await this.kv.get(this.key(code))) !== null;
+  }
+
+  /**
+   * Mints a one-time code for this tenant. `takenElsewhere` skips digits that are live in the
+   * legacy owner store, so a global and a legacy code never share digits (the pair route reads
+   * the global one first). Throws if five random codes in a row are taken.
+   */
+  async issue(tenantId: string, ttlSeconds: number, label?: string, takenElsewhere?: CodeTaken): Promise<{ code: string; expiresAt: string }> {
     const value = JSON.stringify(EntrySchema.parse({ tenantId, label: label ?? null }));
     for (let attempt = 0; attempt < 5; attempt++) {
-      const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
+      const code = pairCodes.next();
+      if (takenElsewhere && (await takenElsewhere(code))) continue;
       const ok = await this.kv.set(this.key(code), value, { nx: true, exSeconds: ttlSeconds });
       if (ok) return { code, expiresAt: new Date(this.clock().getTime() + ttlSeconds * 1000).toISOString() };
     }

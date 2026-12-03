@@ -1,6 +1,6 @@
-import { randomInt } from "node:crypto";
 import type { KV } from "../kv";
 import { sha256 } from "../crypto";
+import { pairCodes, type CodeTaken } from "../platform/pair-codes";
 
 /**
  * The owner's legacy pairing codes under the tenant prefix (`<prefix>:pair:<hash>`), stored hashed
@@ -15,9 +15,15 @@ export class PairingRepo {
     return `${this.prefix}:pair:${sha256(code)}`;
   }
 
-  async issue(ttlSeconds: number, label?: string): Promise<{ code: string; expiresAt: string }> {
+  /** True when a live legacy code has these digits. */
+  async has(code: string): Promise<boolean> {
+    return /^\d{6}$/.test(code) && (await this.kv.get(this.key(code))) !== null;
+  }
+
+  async issue(ttlSeconds: number, label?: string, takenElsewhere?: CodeTaken): Promise<{ code: string; expiresAt: string }> {
     for (let attempt = 0; attempt < 5; attempt++) {
-      const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
+      const code = pairCodes.next();
+      if (takenElsewhere && (await takenElsewhere(code))) continue;
       const ok = await this.kv.set(this.key(code), JSON.stringify({ label: label ?? null }), { nx: true, exSeconds: ttlSeconds });
       if (ok) return { code, expiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString() };
     }

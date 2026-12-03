@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setDeps } from "@/lib/deps";
 import { sha256 } from "@/lib/crypto";
 import { globalKey } from "@/lib/platform/keys";
-import { PairCodeIndex } from "@/lib/platform/pair-codes";
+import { PairCodeIndex, pairCodes } from "@/lib/platform/pair-codes";
 import { issueOwnerPairCode, issuePairCode, redeemPairCode } from "@/lib/pairing";
-import { customerTenantDeps, resolveDeviceToken } from "@/lib/tenancy";
+import { customerTenantDeps, ownerTenantDeps, resolveDeviceToken } from "@/lib/tenancy";
+import { tenantPrefixFor } from "@/lib/platform/keys";
 import { GET as listCommitments } from "@/app/api/commitments/route";
 import { POST as pairCode } from "@/app/api/devices/pair-code/route";
 import { POST as pair } from "@/app/api/devices/pair/route";
@@ -152,7 +153,7 @@ describe("customer codes", () => {
     await deps.repos.commitments.add(commitment("Owner item"));
     await cdeps.repos.commitments.add(commitment("Customer item"));
 
-    const { code } = await issuePairCode(cdeps, 600, "Their phone");
+    const { code } = await issuePairCode(deps, cdeps, 600, "Their phone");
     expect(JSON.parse((await deps.kv.get(pairKey(code)))!)).toEqual({ tenantId: record.id, label: "Their phone" });
 
     const r = await pairWith(code);
@@ -172,7 +173,7 @@ describe("customer codes", () => {
     const deps = makeDeps();
     setDeps(deps);
     const { record, cdeps } = await customer(deps);
-    const { code } = await issuePairCode(cdeps, 600);
+    const { code } = await issuePairCode(deps, cdeps, 600);
     await deps.kv.set(globalKey("tenant", record.id), JSON.stringify({ ...record, status: "deleting" }));
     expect((await pairWith(code)).status).toBe(401);
     expect(await deps.kv.get(pairKey(code))).toBeNull();
@@ -184,16 +185,67 @@ describe("customer codes", () => {
     expect(await deps.repos.devices.list()).toEqual([]);
   });
 
-  it("a used customer code never falls through to a legacy owner code with the same digits", async () => {
+  it("never mints a global code whose digits are live as a legacy owner code, or the other way round", async () => {
     const deps = makeDeps();
     setDeps(deps);
     const { record, cdeps } = await customer(deps);
-    const { code } = await issuePairCode(cdeps, 600);
-    await deps.kv.set(`t:pair:${sha256(code)}`, JSON.stringify({ label: null }), { exSeconds: 600 });
+    // A legacy owner code 111111 is live (minted before A2-ii, or while the owner record was unreadable).
+    await deps.kv.set(`t:pair:${sha256("111111")}`, JSON.stringify({ label: null }), { exSeconds: 600 });
+    const next = vi.spyOn(pairCodes, "next").mockReturnValueOnce("111111").mockReturnValueOnce("222222");
+    const { code } = await issuePairCode(deps, cdeps, 600);
+    expect(code).toBe("222222");
+    expect(next).toHaveBeenCalledTimes(2);
+
+    // The legacy code still pairs into the owner tenant; the customer's code into the customer.
+    const owner = await pairWith("111111");
+    expect(owner.status).toBe(200);
+    expect(await deps.repos.devices.get(owner.body.deviceId!)).not.toBeNull();
+    const cust = await pairWith("222222");
+    expect((await resolveDeviceToken(deps, cust.body.token!))?.deps.tenant.id).toBe(record.id);
+
+    // Legacy minting (owner record unreadable) skips digits live in g:pair.
+    await deps.kv.set(pairKey("333333"), JSON.stringify({ tenantId: record.id, label: null }), { exSeconds: 600 });
+    await deps.kv.set(globalKey("owner"), "garbage");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    next.mockReset().mockReturnValueOnce("333333").mockReturnValueOnce("444444");
+    // A fresh base (new process): the owner record isn't cached and now reads as unreadable.
+    const fresh = { ...deps };
+    expect((await issueOwnerPairCode(fresh, 600)).code).toBe("444444");
+    expect(await deps.kv.get(`t:pair:${sha256("444444")}`)).not.toBeNull();
+  });
+
+  it("refuses to mint a legacy code for deps that have no tenant id and are not the owner's legacy scope", async () => {
+    const deps = makeDeps();
+    const stray = { ...deps, tenant: { id: null, prefix: "other" } };
+    await expect(issuePairCode(deps, stray as never, 600)).rejects.toThrow(/tenant id/);
+  });
+});
+
+describe("owner tenant edge cases", () => {
+  it("a global owner code redeemed while the owner record is unreadable pairs nothing (fails closed)", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const { code } = await issueOwnerPairCode(deps, 600);
+    await deps.kv.set(globalKey("owner"), "garbage");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // A fresh base (new process), so the owner record isn't cached.
+    setDeps({ ...deps });
+    expect((await pairWith(code)).status).toBe(401);
+    expect(await deps.repos.devices.list()).toEqual([]);
+  });
+
+  it("once the owner has moved to its own t: prefix, global owner codes pair there", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const rec = await deps.tenants.ensureOwnerTenant();
+    await deps.kv.set(globalKey("tenant", rec.id), JSON.stringify({ ...rec, prefix: tenantPrefixFor(rec.id) }));
+    const { code } = await issueOwnerPairCode(deps, 600, "Moved");
     const r = await pairWith(code);
     expect(r.status).toBe(200);
-    expect((await resolveDeviceToken(deps, r.body.token!))?.deps.tenant.id).toBe(record.id);
-    expect(await deps.repos.devices.list()).toEqual([]);
+    const moved = await ownerTenantDeps(deps);
+    expect(await moved.repos.devices.get(r.body.deviceId!)).toMatchObject({ name: "Moved" });
+    expect(await deps.repos.devices.get(r.body.deviceId!)).toBeNull();
+    expect((await resolveDeviceToken(deps, r.body.token!))?.deps.tenant.id).toBe(rec.id);
   });
 });
 
