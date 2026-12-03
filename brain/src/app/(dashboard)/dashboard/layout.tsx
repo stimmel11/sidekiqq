@@ -1,16 +1,20 @@
+import { AlertsFallback } from "@/components/alerts/AlertsFallback";
 import { HandoffCards } from "@/components/handoffs/HandoffCards";
 import { AppShell } from "@/components/ui/AppShell";
 import type { NavItem } from "@/components/ui/NavLinks";
 import { getDeps } from "@/lib/deps";
 import { navCounts } from "@/lib/dashboard/data";
-import { requireOwnerSession } from "@/lib/dashboard/owner";
+import { currentSession, requireOwnerSession } from "@/lib/dashboard/owner";
+import { findSessionWebDeviceId } from "@/lib/dashboard/web-device";
 import { logoutAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   await requireOwnerSession();
-  const counts = await navCounts(getDeps());
+  const deps = getDeps();
+  const counts = await navCounts(deps);
+  const push = await webPushState(deps);
   const nav: NavItem[] = [
     { href: "/dashboard", label: "Today", icon: "today" },
     { href: "/dashboard/talk", label: "Talk", icon: "talk" },
@@ -33,7 +37,28 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <AppShell nav={nav} signOut={signOut}>
       <HandoffCards />
+      <AlertsFallback vapidPublicKey={push.vapidPublicKey} serverHasSubscription={push.serverHasSubscription} />
       {children}
     </AppShell>
   );
+}
+
+/**
+ * Whether Web Push can reach this browser, for the alert fallback's hide check: the VAPID public
+ * key (null when Web Push is off or misconfigured) and whether the brain holds a subscription for
+ * this browser's own `web` device. Only a yes/no and the public key reach the page. Any failure
+ * means "no", which keeps the fallback cards showing.
+ */
+async function webPushState(deps: ReturnType<typeof getDeps>): Promise<{ vapidPublicKey: string | null; serverHasSubscription: boolean }> {
+  const off = { vapidPublicKey: null, serverHasSubscription: false };
+  try {
+    const sender = deps.webPush();
+    if (!sender.enabled) return off;
+    const session = await currentSession();
+    const id = session ? await findSessionWebDeviceId(deps, session).catch(() => null) : null;
+    const has = id ? !!(await deps.webPushSubs.get(id).catch(() => null)) : false;
+    return { vapidPublicKey: sender.publicKey, serverHasSubscription: has };
+  } catch {
+    return off;
+  }
 }
