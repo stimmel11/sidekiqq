@@ -431,6 +431,26 @@ Turning off calls the brain first, then unsubscribes locally. Web devices with a
 `pushsubscriptionchange` handler, the 60 s `/api/alerts` fallback while open, "Alerts hide content", and clearing on
 device revoke once `POST /api/devices/:id/revoke` exists. Not yet tried in a real browser against a real push service.
 
+**Status (slice 3b-ii-a, 2026-12-02, `crew/alerts-fallback`):** the 60 s fallback. `GET /api/alerts` is on
+`withPrincipal` (the session reads the tenant's alert log, the same one devices read; it is a GET, so like the other
+session reads it relies on the SameSite=Strict cookie and no CORS rather than the write-only same-origin check), and
+middleware lets the cookie reach exactly that path. `AlertsFallback` (in the dashboard layout, next to the hand-off
+cards; logic in client-safe `lib/alerts/browser-api.ts`) reads it while the page is visible, every 60 s and on
+focus/visibility (at most once per 5 s). The cursor lives in memory only: the first read pages through the log (up to
+20 pages of 100) and keeps just the cursor, so only alerts that arrive after the page opened show; later reads follow
+`more` up to 3 pages and resume from the last good page. Cards (newest first, at most 5) show the clipped title and
+body, a "View" link to the same fixed path by `kind` as the service worker (a test keeps the two lists equal) and
+Dismiss; nothing on them acts. The cards stay hidden only when Web Push really reaches this browser: notifications
+granted, the brain holds a subscription for this browser's `web` device with VAPID on (yes/no + public key from the
+layout's server render), and the browser holds a subscription made with that key. A subscription only the browser
+remembers (after sign-out and back in, a 404/410 clear, VAPID off or rotated) keeps the cards showing; the cursor moves
+either way. If the log goes backwards (store reset) the next read becomes a fresh baseline. 401 stops polling. Known
+gaps: the server facts are read once per full load, so right after turning alerts on in a tab the cards can duplicate
+the notification until a reload; if the first read fails, alerts that arrive before a first read succeeds don't become
+cards (they are still in the log and on Today); the component has no rendered (jsdom) test yet, only its logic in
+`lib/alerts/browser-api.ts` is tested. **Remaining (3b-ii-b):** `pushsubscriptionchange`, "Alerts hide content", and
+clearing on device revoke once the revoke route exists.
+
 ---
 
 ## 6. Browser tap-to-talk
