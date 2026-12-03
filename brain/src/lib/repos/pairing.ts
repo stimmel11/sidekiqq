@@ -2,7 +2,12 @@ import { randomInt } from "node:crypto";
 import type { KV } from "../kv";
 import { sha256 } from "../crypto";
 
-/** One-time 6-digit pairing codes, stored hashed with a TTL and consumed atomically (GETDEL). */
+/**
+ * The owner's legacy pairing codes under the tenant prefix (`<prefix>:pair:<hash>`), stored hashed
+ * with a TTL and consumed atomically (GETDEL). Since A2-ii new codes go to the global `g:pair`
+ * index (lib/platform/pair-codes.ts, lib/pairing.ts); this repo only mints codes while the owner
+ * tenant record is unreadable, and redeems the owner's in-flight codes from before A2-ii.
+ */
 export class PairingRepo {
   constructor(private readonly kv: KV, private readonly prefix: string) {}
 
@@ -30,10 +35,5 @@ export class PairingRepo {
     } catch {
       return { label: null };
     }
-  }
-
-  /** Brute-force guard: returns the attempt count in the current window. */
-  async recordAttempt(ip: string, windowSeconds = 15 * 60): Promise<number> {
-    return this.kv.incrWithTtl(`${this.prefix}:pairattempts:${sha256(ip)}`, windowSeconds);
   }
 }

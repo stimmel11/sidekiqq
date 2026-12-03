@@ -96,7 +96,6 @@ describe("static prefix rules", () => {
     await deps.webPushSubs.set("dev_1", { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh, auth: Buffer.alloc(16, 2).toString("base64url") } });
     await deps.repos.devices.create("watch");
     await deps.repos.pairing.issue(600);
-    await deps.repos.pairing.recordAttempt("1.2.3.4");
     expect(kv.keys().length).toBeGreaterThanOrEqual(10);
     for (const k of kv.keys()) {
       expect(k.startsWith("sk:")).toBe(true);
