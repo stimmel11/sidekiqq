@@ -15,7 +15,14 @@ import type { KeyRing } from "../connectors/store";
  *    the global `g:push:` index across tenants.)
  *  - `<prefix>:webpush:backoff:<sha256(endpoint)>` exists while a push service has asked us to slow
  *    down (429); its TTL is the Retry-After.
+ *  - `<prefix>:webpush:gone:<deviceId>` → sha256(endpoint) of the subscription the push service last
+ *    reported gone (404/410) for this device, for 30 days. It lets the browser's
+ *    `pushsubscriptionchange` re-register a rotated subscription even when a send noticed the old
+ *    one was dead first (`replace`). Turning alerts off, sign-out and a new registration delete it.
  */
+/** How long a push-service "gone" lets the browser's rotated subscription replace it. */
+export const GONE_TTL_SECONDS = 30 * 24 * 60 * 60;
+
 export class WebPushStore {
   constructor(
     private readonly kv: KV,
@@ -31,6 +38,9 @@ export class WebPushStore {
   }
   private backoffKey(endpoint: string) {
     return `${this.prefix}:webpush:backoff:${sha256(endpoint)}`;
+  }
+  private goneKey(deviceId: string) {
+    return `${this.prefix}:webpush:gone:${deviceId}`;
   }
   private aad(deviceId: string) {
     return `webpush:${deviceId}`;
@@ -75,12 +85,30 @@ export class WebPushStore {
     }
     await this.kv.set(this.devKey(deviceId), encrypt(JSON.stringify(clean), this.keys().current, this.aad(deviceId)));
     await this.kv.set(this.epKey(clean.endpoint), deviceId);
+    await this.kv.del(this.goneKey(deviceId));
+  }
+
+  /**
+   * The browser rotated its subscription (`pushsubscriptionchange`): store `sub` only if `deviceId`
+   * still holds `oldEndpoint`, or holds nothing because the push service reported exactly that
+   * endpoint gone. Anything else (alerts turned off, signed out and back in, a newer subscription
+   * from a tap, an unreadable record) returns false and stores nothing.
+   */
+  async replace(deviceId: string, oldEndpoint: string, sub: WebPushSubscription): Promise<boolean> {
+    const current = await this.get(deviceId);
+    let allowed: boolean;
+    if (current) allowed = current.endpoint === oldEndpoint;
+    else allowed = (await this.kv.get(this.goneKey(deviceId))) === sha256(oldEndpoint);
+    if (!allowed) return false;
+    await this.set(deviceId, sub);
+    return true;
   }
 
   /** Forget this device's subscription (revoked device, or the browser turned alerts off). */
   async clear(deviceId: string): Promise<void> {
     const sub = await this.get(deviceId);
     await this.kv.del(this.devKey(deviceId));
+    await this.kv.del(this.goneKey(deviceId));
     if (sub && (await this.kv.get(this.epKey(sub.endpoint))) === deviceId) await this.kv.del(this.epKey(sub.endpoint));
   }
 
@@ -92,6 +120,7 @@ export class WebPushStore {
     const sub = await this.get(deviceId);
     if (!sub || sub.endpoint !== endpoint) return false;
     await this.clear(deviceId);
+    await this.kv.set(this.goneKey(deviceId), sha256(endpoint), { exSeconds: GONE_TTL_SECONDS });
     return true;
   }
 

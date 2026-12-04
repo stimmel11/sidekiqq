@@ -20,6 +20,12 @@
  * from the payload's title/body/kind/importance and ids (for the tag). A tap opens or focuses a same-origin dashboard path picked
  * from ALERT_PATHS by `kind`; a URL in the payload is never used. No notification actions, so
  * nothing can be confirmed or sent from a notification.
+ *
+ * `pushsubscriptionchange` (the browser rotated or expired the subscription): re-register the new
+ * one as the signed-in session with `replaces: <old endpoint>`, so the brain only accepts it for a
+ * browser that already had alerts on. Without an old endpoint nothing is sent (the Devices screen
+ * offers "Turn on alerts" again). A subscription this worker made itself is undone if the brain
+ * refuses it. It never turns alerts on by itself and never touches drafts.
  */
 "use strict";
 
@@ -180,4 +186,63 @@ self.addEventListener("notificationclick", (event) => {
       return self.clients.openWindow(path);
     }),
   );
+});
+
+// ---- Rotated subscriptions -----------------------------------------------------------------
+
+const REGISTER_PATH = "/api/devices/register";
+
+/** `{ endpoint, keys: { p256dh, auth } }` from a PushSubscription, or null. The brain re-checks the allowlist. */
+function subscriptionBody(sub) {
+  let raw = null;
+  try {
+    raw = sub && typeof sub.toJSON === "function" ? sub.toJSON() : null;
+  } catch (err) {
+    raw = null;
+  }
+  const endpoint = raw && raw.endpoint;
+  const keys = raw && raw.keys;
+  if (typeof endpoint !== "string" || !endpoint.startsWith("https://") || !keys) return null;
+  if (typeof keys.p256dh !== "string" || typeof keys.auth !== "string") return null;
+  return { endpoint: endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
+}
+
+async function resubscribe(event) {
+  const old = event.oldSubscription || null;
+  const oldEndpoint = old && typeof old.endpoint === "string" ? old.endpoint : null;
+  if (!oldEndpoint) return; // can't show this browser had alerts on; the page offers the button again
+  let sub = event.newSubscription || null;
+  if (!sub) {
+    const key = old.options && old.options.applicationServerKey;
+    if (!key) return;
+    try {
+      sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    } catch (err) {
+      return;
+    }
+  }
+  // Ours to undo only if we made it here and it isn't the old one handed back.
+  const madeHere = !event.newSubscription && sub.endpoint !== oldEndpoint;
+  const undo = () => (madeHere ? sub.unsubscribe().catch(() => false) : Promise.resolve(false));
+  const body = subscriptionBody(sub);
+  if (!body) return undo();
+  let res;
+  try {
+    res = await fetch(REGISTER_PATH, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ transport: "webpush", subscription: body, replaces: oldEndpoint }),
+    });
+  } catch (err) {
+    return; // offline: keep it; the brain clears the dead endpoint on its next 404/410
+  }
+  // Refused for good (not on, signed out, bad endpoint): don't leave an orphan subscription. 5xx/408/429 keep it.
+  if (res && res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) return undo();
+}
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(resubscribe(event));
 });

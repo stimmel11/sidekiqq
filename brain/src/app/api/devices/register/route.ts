@@ -13,7 +13,10 @@ export const dynamic = "force-dynamic";
  *    `web`. Browsers never get FCM, so silent command nudges can't reach them.
  *  - `transport: "webpush"`: `web` devices only. The endpoint must be on the browser push-service
  *    allowlist (checked by the schema; 400 otherwise). It replaces this device's previous
- *    subscription and is taken off any other device that held it.
+ *    subscription and is taken off any other device that held it. With `replaces` (sent only by
+ *    the service worker when the browser rotates a subscription), it is stored only if this device
+ *    still holds that old endpoint or the push service just reported it gone; 409 `not_subscribed`
+ *    otherwise, nothing stored.
  *
  * Nothing here sends a message; a push target only receives alerts.
  */
@@ -22,6 +25,12 @@ export const POST = withPrincipal(async (req, { deps, device }) => {
   if (body.transport === "webpush") {
     if (device.kind !== "web") throw new HttpError(400, "Web Push is only for browsers", "transport_not_allowed");
     if (!deps.webPush().enabled) throw new HttpError(503, "Web Push is not configured on this brain", "webpush_disabled");
+    if (body.replaces !== undefined) {
+      // The service worker's pushsubscriptionchange: only a browser that already had alerts on.
+      const replaced = await deps.webPushSubs.replace(device.id, body.replaces, body.subscription);
+      if (!replaced) throw new HttpError(409, "Alerts aren't on for this browser", "not_subscribed");
+      return json({ ok: true as const });
+    }
     await deps.webPushSubs.set(device.id, body.subscription);
     return json({ ok: true as const });
   }

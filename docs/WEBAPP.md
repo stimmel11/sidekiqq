@@ -451,6 +451,20 @@ cards (they are still in the log and on Today); the component has no rendered (j
 `lib/alerts/browser-api.ts` is tested. **Remaining (3b-ii-b):** `pushsubscriptionchange`, "Alerts hide content", and
 clearing on device revoke once the revoke route exists.
 
+**Status (slice 3b-ii-b-i, 2026-12-04, `crew/push-sub-change`):** the worker's `pushsubscriptionchange` handler. It
+takes `event.newSubscription`, or subscribes again with `oldSubscription.options.applicationServerKey`, and posts
+`{ transport: "webpush", subscription, replaces: <old endpoint> }` to `POST /api/devices/register` as the signed-in
+session (same-origin, cookie, no redirects). The brain stores it only if this browser's `web` device still holds the old
+endpoint, or holds nothing because a send got 404/410 for exactly that endpoint (`webpush:gone:<deviceId>` = its hash,
+30 days; turning alerts off, sign-out and any new registration delete it); otherwise 409 `not_subscribed` and nothing
+is stored, so a rotation never turns alerts on for a session that didn't tap. With no old subscription (the spec allows
+null) or no key, the worker does nothing and the Devices screen offers "Turn on alerts" again. A subscription the worker
+made itself is unsubscribed on a definite refusal (4xx other than 408/429); network errors, 5xx and 429 keep it. Known
+gaps: no retry after a network failure (the brain clears the dead endpoint on its next 404/410, and the fallback cards
+show); the check and the write are not atomic, so a turn-off racing a rotation can lose. Chrome rarely fires the event;
+Firefox does. Not tried in a real browser. **Remaining (3b-ii-b-ii):** "Alerts hide content", and clearing on device
+revoke once the revoke route exists.
+
 ---
 
 ## 6. Browser tap-to-talk
