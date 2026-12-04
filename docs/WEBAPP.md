@@ -456,12 +456,17 @@ takes `event.newSubscription`, or subscribes again with `oldSubscription.options
 `{ transport: "webpush", subscription, replaces: <old endpoint> }` to `POST /api/devices/register` as the signed-in
 session (same-origin, cookie, no redirects). The brain stores it only if this browser's `web` device still holds the old
 endpoint, or holds nothing because a send got 404/410 for exactly that endpoint (`webpush:gone:<deviceId>` = its hash,
-30 days; turning alerts off, sign-out and any new registration delete it); otherwise 409 `not_subscribed` and nothing
-is stored, so a rotation never turns alerts on for a session that didn't tap. With no old subscription (the spec allows
-null) or no key, the worker does nothing and the Devices screen offers "Turn on alerts" again. A subscription the worker
+7 days; only for 404/410, not for an endpoint that fell off the allowlist; turning alerts off, sign-out and any new
+registration delete it), and a replayed rotation onto the endpoint it already holds is a 200 refresh; otherwise 409 `not_subscribed` and nothing
+is stored, so a rotation never turns alerts on for a session that didn't tap. The worker first uses `getSubscription()` (so a subscription the page's tap already made is posted, never
+undone), and only subscribes itself when there is none. With no old subscription (the spec allows null) or no key, the
+worker does nothing and the Devices screen offers "Turn on alerts" again. A subscription the worker
 made itself is unsubscribed on a definite refusal (4xx other than 408/429); network errors, 5xx and 429 keep it. Known
 gaps: no retry after a network failure (the brain clears the dead endpoint on its next 404/410, and the fallback cards
-show); the check and the write are not atomic, so a turn-off racing a rotation can lose. Chrome rarely fires the event;
+show); the KV has no compare-and-set, so `replace` and the send's `clearIfEndpoint` re-read the sealed record right
+before writing and give way if it changed; that narrows a turn-off-vs-rotation or 410-vs-rotation race to a single
+write but doesn't close it; the worker re-subscribes with the old subscription's VAPID key, so after a server key
+rotation the new subscription is dead until a send clears it (sends to it fail as `failed`, which keeps it). Chrome rarely fires the event;
 Firefox does. Not tried in a real browser. **Remaining (3b-ii-b-ii):** "Alerts hide content", and clearing on device
 revoke once the revoke route exists.
 

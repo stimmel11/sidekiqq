@@ -212,6 +212,15 @@ async function resubscribe(event) {
   const oldEndpoint = old && typeof old.endpoint === "string" ? old.endpoint : null;
   if (!oldEndpoint) return; // can't show this browser had alerts on; the page offers the button again
   let sub = event.newSubscription || null;
+  let madeHere = false;
+  if (!sub) {
+    // The page's "Turn on alerts" may already have made one: use it, and never undo it.
+    try {
+      sub = await self.registration.pushManager.getSubscription();
+    } catch (err) {
+      sub = null;
+    }
+  }
   if (!sub) {
     const key = old.options && old.options.applicationServerKey;
     if (!key) return;
@@ -220,9 +229,9 @@ async function resubscribe(event) {
     } catch (err) {
       return;
     }
+    // Ours to undo only if we made it and it isn't the old one handed back.
+    madeHere = sub.endpoint !== oldEndpoint;
   }
-  // Ours to undo only if we made it here and it isn't the old one handed back.
-  const madeHere = !event.newSubscription && sub.endpoint !== oldEndpoint;
   const undo = () => (madeHere ? sub.unsubscribe().catch(() => false) : Promise.resolve(false));
   const body = subscriptionBody(sub);
   if (!body) return undo();

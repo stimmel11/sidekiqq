@@ -122,6 +122,27 @@ describe("POST /api/devices/register with replaces", () => {
     expect(await deps.kv.get(`t:webpush:gone:${device.id}`)).toBeNull();
   });
 
+  it("a blocked endpoint (off the allowlist at send time) leaves no way back in", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const { token, device } = await pairDevice(deps, "web");
+    await deps.webPushSubs.set(device.id, sub(OLD_EP));
+    deps.webPushFake.outcomes.set(OLD_EP, { status: "blocked" } as never);
+    await deliverAlert(deps, { title: "t", body: "b", data: { kind: "email" } });
+    expect(await deps.webPushSubs.get(device.id)).toBeNull();
+    expect((await rotate(token, OLD_EP)).status).toBe(409);
+  });
+
+  it("a replayed rotation is a 200 refresh, not a 409", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    const { token, device } = await pairDevice(deps, "web");
+    await deps.webPushSubs.set(device.id, sub(OLD_EP));
+    expect((await rotate(token, OLD_EP)).status).toBe(200);
+    expect((await rotate(token, OLD_EP)).status).toBe(200);
+    expect(await deps.webPushSubs.get(device.id)).toEqual(sub(NEW_EP));
+  });
+
   it("only web devices, and only with VAPID on", async () => {
     const deps = makeDeps();
     setDeps(deps);
@@ -154,11 +175,11 @@ describe("WebPushStore gone tombstone", () => {
     return { kv, s: new WebPushStore(kv, "t", () => ({ current: key })) };
   }
 
-  it("clearIfEndpoint leaves a 30-day tombstone of just the endpoint hash", async () => {
+  it("clearIfEndpoint({ tombstone }) leaves a 7-day tombstone of just the endpoint hash", async () => {
     const { kv, s } = store();
     const setSpy = vi.spyOn(kv, "set");
     await s.set("dev_1", sub(OLD_EP));
-    expect(await s.clearIfEndpoint("dev_1", OLD_EP)).toBe(true);
+    expect(await s.clearIfEndpoint("dev_1", OLD_EP, { tombstone: true })).toBe(true);
     expect(await kv.get("t:webpush:gone:dev_1")).toBe(sha256(OLD_EP));
     expect(setSpy).toHaveBeenCalledWith("t:webpush:gone:dev_1", sha256(OLD_EP), { exSeconds: GONE_TTL_SECONDS });
   });
@@ -166,21 +187,66 @@ describe("WebPushStore gone tombstone", () => {
   it("a manual clear (turn off, sign-out, revoke) and a new registration drop the tombstone", async () => {
     const { kv, s } = store();
     await s.set("dev_1", sub(OLD_EP));
-    await s.clearIfEndpoint("dev_1", OLD_EP);
+    await s.clearIfEndpoint("dev_1", OLD_EP, { tombstone: true });
     await s.clear("dev_1");
     expect(await kv.get("t:webpush:gone:dev_1")).toBeNull();
     expect(await s.replace("dev_1", OLD_EP, sub(NEW_EP))).toBe(false);
 
     await s.set("dev_1", sub(OLD_EP));
-    await s.clearIfEndpoint("dev_1", OLD_EP);
+    await s.clearIfEndpoint("dev_1", OLD_EP, { tombstone: true });
     await s.set("dev_1", sub(OTHER_EP));
     expect(await kv.get("t:webpush:gone:dev_1")).toBeNull();
+  });
+
+  it("no tombstone without the flag (blocked endpoints)", async () => {
+    const { kv, s } = store();
+    await s.set("dev_1", sub(OLD_EP));
+    expect(await s.clearIfEndpoint("dev_1", OLD_EP)).toBe(true);
+    expect(await kv.get("t:webpush:gone:dev_1")).toBeNull();
+  });
+
+  it("replace loses to a turn-off that lands between its read and its write", async () => {
+    const { kv, s } = store();
+    await s.set("dev_1", sub(OLD_EP));
+    const realGet = kv.get.bind(kv);
+    let reads = 0;
+    vi.spyOn(kv, "get").mockImplementation(async (k: string) => {
+      if (k === "t:webpush:dev:dev_1" && ++reads === 2) await s.clear("dev_1");
+      return realGet(k);
+    });
+    expect(await s.replace("dev_1", OLD_EP, sub(NEW_EP))).toBe(false);
+    vi.restoreAllMocks();
+    expect(await s.get("dev_1")).toBeNull();
+  });
+
+  it("a send's clear loses to a rotation that lands between its read and its delete", async () => {
+    const { kv, s } = store();
+    await s.set("dev_1", sub(OLD_EP));
+    const realGet = kv.get.bind(kv);
+    let reads = 0;
+    vi.spyOn(kv, "get").mockImplementation(async (k: string) => {
+      if (k === "t:webpush:dev:dev_1" && ++reads === 2) {
+        vi.restoreAllMocks();
+        await s.replace("dev_1", OLD_EP, sub(NEW_EP));
+      }
+      return realGet(k);
+    });
+    expect(await s.clearIfEndpoint("dev_1", OLD_EP, { tombstone: true })).toBe(false);
+    expect(await s.get("dev_1")).toEqual(sub(NEW_EP));
+    expect(await kv.get("t:webpush:gone:dev_1")).toBeNull();
+  });
+
+  it("replace is idempotent once the device holds the new endpoint", async () => {
+    const { s } = store();
+    await s.set("dev_1", sub(NEW_EP));
+    expect(await s.replace("dev_1", OLD_EP, sub(NEW_EP))).toBe(true);
+    expect(await s.get("dev_1")).toEqual(sub(NEW_EP));
   });
 
   it("a mismatched clearIfEndpoint leaves no tombstone", async () => {
     const { kv, s } = store();
     await s.set("dev_1", sub(NEW_EP));
-    expect(await s.clearIfEndpoint("dev_1", OLD_EP)).toBe(false);
+    expect(await s.clearIfEndpoint("dev_1", OLD_EP, { tombstone: true })).toBe(false);
     expect(await kv.get("t:webpush:gone:dev_1")).toBeNull();
   });
 });
@@ -206,7 +272,7 @@ class WorkerSub {
   }
 }
 
-function loadRotationWorker(fetchFn: FetchFn, opts: { subscribe?: (o: any) => Promise<WorkerSub> } = {}) {
+function loadRotationWorker(fetchFn: FetchFn, opts: { subscribe?: (o: any) => Promise<WorkerSub>; existing?: WorkerSub | null } = {}) {
   const listeners: Record<string, ((e: any) => void)[]> = {};
   const subscribeCalls: any[] = [];
   const fetches: { path: string; init: RequestInit }[] = [];
@@ -217,6 +283,7 @@ function loadRotationWorker(fetchFn: FetchFn, opts: { subscribe?: (o: any) => Pr
     registration: {
       showNotification: async () => undefined,
       pushManager: {
+        getSubscription: async () => opts.existing ?? null,
         subscribe: async (o: any) => {
           subscribeCalls.push(o);
           if (!opts.subscribe) throw new Error("no subscribe");
@@ -266,6 +333,15 @@ describe("service worker: pushsubscriptionchange", () => {
     expect(w.subscribeCalls[0].applicationServerKey).toBe(KEY_BUF);
     expect(JSON.parse(w.fetches[0]!.init.body as string).replaces).toBe(OLD_EP);
     expect(made.unsubscribed).toBe(false);
+  });
+
+  it("uses a subscription the page already made instead of subscribing, and never undoes it", async () => {
+    const pageMade = new WorkerSub(OTHER_EP, { applicationServerKey: KEY_BUF });
+    const w = loadRotationWorker(status(409), { existing: pageMade, subscribe: async () => pageMade });
+    await w.change({ oldSubscription: new WorkerSub(OLD_EP, { applicationServerKey: KEY_BUF }), newSubscription: null });
+    expect(w.subscribeCalls).toEqual([]);
+    expect(JSON.parse(w.fetches[0]!.init.body as string).subscription.endpoint).toBe(OTHER_EP);
+    expect(pageMade.unsubscribed).toBe(false);
   });
 
   it("does nothing without an old subscription, or without its key", async () => {
@@ -349,6 +425,13 @@ describe("service worker: pushsubscriptionchange", () => {
       await loadRotationWorker(sf, { subscribe: async () => made2 }).change({ oldSubscription: new WorkerSub(OLD_EP, { applicationServerKey: KEY_BUF }) });
       expect(made2.unsubscribed).toBe(false);
       expect(await deps.webPushSubs.get(dev!.id)).toEqual(sub(NEW_EP));
+
+      // The owner turns alerts off; a later rotation can't turn them back on.
+      expect((await sf("/api/devices/register", { method: "DELETE" })).status).toBe(200);
+      const made3 = new WorkerSub(OTHER_EP, { applicationServerKey: KEY_BUF });
+      await loadRotationWorker(sf, { subscribe: async () => made3 }).change({ oldSubscription: new WorkerSub(NEW_EP, { applicationServerKey: KEY_BUF }) });
+      expect(made3.unsubscribed).toBe(true);
+      expect(await deps.webPushSubs.get(dev!.id)).toBeNull();
     });
   });
 });
