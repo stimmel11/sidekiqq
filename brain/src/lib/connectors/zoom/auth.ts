@@ -144,7 +144,7 @@ export class ZoomAuth {
     private readonly backoffMs = 150,
   ) {}
 
-  /** Consent URL. `state` and the PKCE challenge come from `ConnectionStore.issueState` / `pkcePair`. */
+  /** Consent URL. `state` and the PKCE challenge come from `issueOAuthState` (lib/platform/connect-legs.ts) / `pkcePair`. */
   authorizeUrl(opts: { state: string; codeChallenge: string }): string {
     const u = new URL(`${ZOOM_OAUTH}/authorize`);
     u.searchParams.set("response_type", "code");

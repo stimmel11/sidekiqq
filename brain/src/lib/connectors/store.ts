@@ -70,6 +70,9 @@ export function parseScopes(scope: string | undefined | null): string[] {
 
 const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
+/** How long an OAuth `state` (and its global `g:oauth` entry, lib/platform/connect-legs.ts) lives. */
+export const OAUTH_STATE_TTL_SECONDS = 600;
+
 export class ConnectionStore {
   constructor(
     private readonly kv: KV,
@@ -249,10 +252,13 @@ export class ConnectionStore {
 
   // --- OAuth helpers -------------------------------------------------------------------
 
-  /** OAuth `state` nonce bound to a PKCE code verifier: single use, 10-minute TTL. */
+  /**
+   * OAuth `state` nonce bound to a PKCE code verifier: single use, 10-minute TTL. OAuth flows call
+   * `issueOAuthState` (lib/platform/connect-legs.ts), which also writes the global `g:oauth` entry.
+   */
   async issueState(connectorId: string, codeVerifier: string): Promise<string> {
     const state = randomToken(24);
-    await this.kv.set(`${this.prefix}:conn:${ConnectorIdSchema.parse(connectorId)}:state:${state}`, codeVerifier, { exSeconds: 600 });
+    await this.kv.set(`${this.prefix}:conn:${ConnectorIdSchema.parse(connectorId)}:state:${state}`, codeVerifier, { exSeconds: OAUTH_STATE_TTL_SECONDS });
     return state;
   }
 
@@ -262,7 +268,11 @@ export class ConnectionStore {
     return this.kv.getdel(`${this.prefix}:conn:${ConnectorIdSchema.parse(connectorId)}:state:${state}`);
   }
 
-  /** Single-use browser ticket so the owner secret never appears in a URL. */
+  /**
+   * Legacy per-prefix connect ticket. Since A2-iii new tickets go to the global `g:ticket` index
+   * (lib/connecting.ts); this is used only while the owner tenant record is unreadable, and
+   * consume still redeems tickets minted before the release.
+   */
   async issueConnectTicket(connectorId: string, ttlSeconds = 300): Promise<string> {
     const ticket = randomToken(24);
     await this.kv.set(`${this.prefix}:conn:${ConnectorIdSchema.parse(connectorId)}:ticket:${ticket}`, "1", { exSeconds: ttlSeconds });

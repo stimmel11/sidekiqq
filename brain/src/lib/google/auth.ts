@@ -36,7 +36,7 @@ export type StoredGoogle = z.infer<typeof StoredGoogleSchema>;
 
 export class GoogleNotConnectedError extends Error {
   constructor() {
-    super("Google account is not connected. The owner must visit /api/google/connect.");
+    super("Google account is not connected. Please connect Google on the Connections screen.");
     this.name = "GoogleNotConnectedError";
   }
 }
@@ -87,28 +87,6 @@ export class GoogleTokenStore {
 
   async clear(): Promise<void> {
     await this.connections.clear("google");
-  }
-
-  /** OAuth `state` nonce (single use, 10 minutes) bound to the PKCE code verifier. */
-  issueState(codeVerifier: string): Promise<string> {
-    return this.connections.issueState("google", codeVerifier);
-  }
-
-  /** The PKCE code verifier for a valid, unused state; null otherwise. */
-  consumeState(state: string): Promise<string | null> {
-    return this.connections.consumeState("google", state);
-  }
-
-  /**
-   * Single-use, short-lived ticket for opening /api/google/connect in a browser, so the owner
-   * secret itself never has to appear in a URL (URLs land in Vercel request logs and history).
-   */
-  issueConnectTicket(ttlSeconds = 300): Promise<string> {
-    return this.connections.issueConnectTicket("google", ttlSeconds);
-  }
-
-  consumeConnectTicket(ticket: string): Promise<boolean> {
-    return this.connections.consumeConnectTicket("google", ticket);
   }
 
   /** An authorised OAuth2 client for the owner, or throws GoogleNotConnectedError. */

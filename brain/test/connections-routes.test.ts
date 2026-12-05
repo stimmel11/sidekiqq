@@ -252,7 +252,7 @@ describe("connect and callback", () => {
     const loc = new URL(go.headers.get("location")!);
     expect(loc.host).toBe("accounts.google.com");
     expect(loc.searchParams.get("code_challenge_method")).toBe("S256");
-    const verifier = await deps.googleTokens.consumeState(loc.searchParams.get("state")!);
+    const verifier = await deps.connections.consumeState("google", loc.searchParams.get("state")!);
     expect(pkceChallenge(verifier!)).toBe(loc.searchParams.get("code_challenge"));
 
     expect((await connectGet(req("GET", path), P("google"))).status).toBe(401); // single use
@@ -280,7 +280,7 @@ describe("connect and callback", () => {
     const getToken = vi.spyOn(google.auth.OAuth2.prototype, "getToken").mockImplementation((async () => {
       throw new Error("no network in tests");
     }) as never);
-    const state = await deps.googleTokens.issueState("verifier-abcdefghijklmnopqrstuvwxyz-0123456789");
+    const state = await deps.connections.issueState("google", "verifier-abcdefghijklmnopqrstuvwxyz-0123456789");
     expect((await loc(`/api/connections/google/callback?code=c1&state=${state}`)).searchParams.get("connect")).toBe("failed");
     expect(getToken).toHaveBeenCalledWith({ code: "c1", codeVerifier: "verifier-abcdefghijklmnopqrstuvwxyz-0123456789" });
   });
