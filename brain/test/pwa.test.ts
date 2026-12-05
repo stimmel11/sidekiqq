@@ -273,11 +273,11 @@ describe("service worker: offline shell only", () => {
     expect([...sw.stores.keys()].sort()).toEqual(["other-cache", "sk-shell-test"]);
   });
 
-  it("the worker source has no background sync or message handlers (push alerts only, web app slice 3)", () => {
+  it("the worker source has no background sync or message handlers (push alerts + subscription rotation only, web app slice 3)", () => {
     const src = swTemplate();
-    expect(src).not.toMatch(/addEventListener\(\s*["'](sync|periodicsync|message|notificationclose|pushsubscriptionchange)["']/);
+    expect(src).not.toMatch(/addEventListener\(\s*["'](sync|periodicsync|message|notificationclose)["']/);
     const handlers = [...src.matchAll(/addEventListener\(\s*["']([a-z]+)["']/g)].map((m) => m[1]).sort();
-    expect(handlers).toEqual(["activate", "fetch", "install", "notificationclick", "push"]);
+    expect(handlers).toEqual(["activate", "fetch", "install", "notificationclick", "push", "pushsubscriptionchange"]);
     expect(src).not.toMatch(/approve/);
     expect(src).not.toMatch(/\bactions\s*:/); // no notification actions
   });
