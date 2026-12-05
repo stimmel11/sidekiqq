@@ -203,7 +203,8 @@ sign-in within 5 minutes):
 2. Revoke each connection at the provider (best effort, as disconnect does today).
 3. Delete the DEK from the tenant record (crypto-shred: anything missed is unreadable).
 4. Delete global index entries: `g:devtok` for each device, `g:sess`, `g:ident:*`, `g:push`,
-   `g:fcm`, live pair codes.
+   `g:fcm`. Live `g:pair` codes have no tenant → codes index and are left to expire: the pair
+   route refuses a code whose tenant is missing or not `active`.
 5. `SCAN MATCH ${REDIS_PREFIX}:t:<id>:*` and delete in batches (the `KV` interface gains `scanKeys`), then the
    tenant record, then the `g:tenants` entry.
 6. A deletion log line with tenantId hash and timestamp only.
@@ -240,7 +241,8 @@ It is idempotent and resumable; a cron step finishes any tenant stuck in `deleti
 - **Platform caps:** a global daily spend ceiling for Claude/OpenAI that turns off voice and
   briefs for everyone (with a clear message) instead of overspending.
 - **Pairing codes** stay 6 digits for existing device apps, are written `NX` so two tenants never
-  share a live code, and keep the per-IP limit. A global failed-attempt count only raises an
+  share a live code (since A2-ii the issuer also skips digits live as a legacy owner code; the
+  check-then-write leaves a tiny race, accepted), and keep the per-IP limit (`g:rl:pair`). A global failed-attempt count only raises an
   owner alert (it never blocks pairing, so one attacker can't lock out every tenant). Once there
   are many tenants, move to 8 digits (device apps should accept 6–8 now).
 
@@ -638,7 +640,14 @@ Multi-tenant accounts (before any second customer):
   resolved tenant's deps (`Principal.deps`); sessions resolve to the owner tenant (`ownerTenantDeps`:
   owner record cached per process; legacy scope, retried after 60 s, if it is unreadable; built from
   the record once the owner is moved off the legacy prefix); pairing creates
-  owner devices through the owner tenant. Remaining A2: `g:pair`, `g:oauth`/`g:ticket`,
+  owner devices through the owner tenant.
+  **A2-ii done 2026-12-03 (`crew/pair-index`):** `lib/platform/pair-codes.ts`
+  (`g:pair:<sha256(code)>` → `{ tenantId, label }`, TTL, GETDEL; per-IP limit `g:rl:pair:<sha256(ip)>`)
+  and `lib/pairing.ts`: owner pair-code route and dashboard action mint global codes for the owner
+  tenant; the pair route creates the device in the tenant the code names (`depsForTenant`: unknown,
+  `deleting` or mismatched tenant → 401, code used up). Owner codes minted before A2-ii, or while the
+  owner record is unreadable, still redeem from the legacy owner key into the owner tenant only;
+  the two stores never mint the same live digits. API unchanged. Remaining A2: `g:oauth`/`g:ticket`,
   `g:push`/`g:fcm`, then delete `/api/google/connect`. `/api/google/callback` is the registered
   Google redirect URI, so deleting it needs the owner to change the URI in Google Cloud first
   (`[needs-human]`).

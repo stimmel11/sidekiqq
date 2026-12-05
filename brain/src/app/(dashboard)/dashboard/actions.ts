@@ -7,6 +7,7 @@ import { config } from "@/lib/env";
 import { logout, requireOwnerSession } from "@/lib/dashboard/owner";
 import { disconnect, setCapability, startConnect } from "@/lib/connectors/manage";
 import { HttpError } from "@/lib/http";
+import { issueOwnerPairCode } from "@/lib/pairing";
 import type { ConfirmState } from "@/components/ui/ConfirmDialog";
 
 /**
@@ -23,14 +24,14 @@ function str(form: FormData, name: string): string | null {
 
 export type PairCodeState = { code?: string; expiresAt?: string; ttlSeconds?: number; label?: string; error?: string } | undefined;
 
-/** Same repo call as POST /api/devices/pair-code; the session replaces the owner-secret header. */
+/** Same call as POST /api/devices/pair-code; the session replaces the owner-secret header. */
 export async function createPairCodeAction(_prev: PairCodeState, form: FormData): Promise<PairCodeState> {
   await requireOwnerSession();
   const raw = str(form, "label")?.trim() ?? "";
   const label = raw.slice(0, 64) || undefined;
   try {
     const ttl = config.pairCodeTtlSeconds();
-    const { code, expiresAt } = await getDeps().repos.pairing.issue(ttl, label);
+    const { code, expiresAt } = await issueOwnerPairCode(getDeps(), ttl, label);
     return { code, expiresAt, ttlSeconds: ttl, ...(label ? { label } : {}) };
   } catch (err) {
     console.error("[dashboard] pair code failed", err);
