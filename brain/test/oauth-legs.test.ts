@@ -282,12 +282,13 @@ describe("customer connect", () => {
     const deps = makeDeps();
     const { cdeps } = await customer(deps);
     await expect(issueConnectTicket(deps, { ...cdeps, tenant: { id: null, prefix: cdeps.tenant.prefix } }, "google")).rejects.toThrow(/tenant id/);
+    await expect(issueOAuthState({ ...cdeps, tenant: { id: null, prefix: cdeps.tenant.prefix } }, "google", VERIFIER)).rejects.toThrow(/tenant id/);
   });
 });
 
 describe("/api/google/connect alias is gone", () => {
   it("has no route file and is no longer public in middleware", async () => {
-    expect(() => statSync(join(process.cwd(), "src/app/api/google/connect"))).toThrow();
+    expect(() => statSync(join(__dirname, "..", "src/app/api/google/connect"))).toThrow();
     const res = await middleware(new NextRequest("https://brain.example.com/api/google/connect"));
     expect(res.headers.get("x-middleware-next")).toBeNull();
     // The registered redirect URI stays public.
@@ -297,14 +298,18 @@ describe("/api/google/connect alias is gone", () => {
 
 describe("static: every OAuth flow writes its state through issueOAuthState", () => {
   it("no source file outside connect-legs.ts calls connections.issueState / googleTokens.issueState", () => {
-    const root = join(process.cwd(), "src");
+    const root = join(__dirname, "..", "src");
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) walk(p);
         else if (/\.tsx?$/.test(name) && !p.endsWith("platform/connect-legs.ts")) {
-          if (/\.(connections|googleTokens)\.issueState\(/.test(readFileSync(p, "utf8"))) offenders.push(p);
+          // Any call to an `issueState` method (direct, optional-chained or split over lines); the
+          // ConnectionStore method definition itself is the only allowed occurrence.
+          const src = readFileSync(p, "utf8");
+          const calls = src.match(/[.?]\s*issueState\s*\(/g) ?? [];
+          if (calls.length > 0) offenders.push(p);
         }
       }
     };

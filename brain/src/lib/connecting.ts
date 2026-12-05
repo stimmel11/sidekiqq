@@ -17,7 +17,9 @@ import { depsForTenant, ownerTenantDeps } from "./tenancy";
  *
  * Owner fallback: tickets and states minted before this release, or while the owner tenant record
  * is unreadable (deps with no tenant id), live under the owner's legacy prefix. A nonce with no
- * global entry is looked up there and only there, so it can only ever connect the owner tenant.
+ * global entry is looked up in the owner tenant only (its prefix is the legacy one until the
+ * optional §3.2 move; after the move such old nonces simply fail as expired), so it can only ever
+ * connect the owner tenant.
  * A global entry that exists but is unreadable or names another connector never falls back.
  */
 
@@ -63,7 +65,8 @@ export async function completeConnect(base: Deps, connectorId: string, query: UR
   const flow = oauthFlow(connectorId);
   if (!flow) return { code: "invalid" };
   const state = query.get("state");
-  if (!state) return flow.complete(await ownerTenantDeps(base), query); // the flow reports invalid/cancelled
+  // No state: the flow reports invalid/cancelled without touching deps, so no tenant is resolved.
+  if (!state) return flow.complete(base, query);
 
   const found = await new ConnectLegIndex(base.kv).consume("oauth", state);
   if (found.kind === "unreadable") return { code: "expired" };

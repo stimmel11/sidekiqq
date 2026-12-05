@@ -642,7 +642,9 @@ Multi-tenant accounts (before any second customer):
   and destroy the tenant's state whatever the outcome (cancelled callbacks too). Tickets/states
   minted before the release, or while the owner record is unreadable, still work from the owner's
   legacy prefix, owner tenant only. `/api/google/connect` (alias) deleted; `GoogleTokenStore` lost
-  its ticket/state wrappers. Remaining A2: `g:push`/`g:fcm`. `/api/google/callback` is the
+  its ticket/state wrappers. Before customers can connect (A3): `GOOGLE_ALLOWED_EMAIL` and
+  `MICROSOFT_ALLOWED_EMAIL` are brain-wide and must apply to the owner tenant only, or every
+  customer connect returns `wrong_account`. Remaining A2: `g:push`/`g:fcm`. `/api/google/callback` is the
   registered Google redirect URI, so deleting it needs the owner to change the URI in Google Cloud
   first (`[needs-human]`).
 - **A3** Google sign-in, invite codes, v2 sessions, per-tenant profile, session-auth

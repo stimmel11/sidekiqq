@@ -3,7 +3,7 @@ import type { KV } from "../kv";
 import { sha256 } from "../crypto";
 import type { Deps } from "../deps";
 import { OAUTH_STATE_TTL_SECONDS } from "../connectors/store";
-import { globalKey, isTenantId } from "./keys";
+import { globalKey, isCustomerTenantPrefix, isTenantId } from "./keys";
 
 /**
  * Global indexes for the unauthenticated browser legs of a connect (docs/WEBAPP.md §3.1, §3.4;
@@ -80,6 +80,8 @@ export class ConnectLegIndex {
  * owner record is unreadable) get a legacy-only state, which the callback's owner fallback finds.
  */
 export async function issueOAuthState(deps: Pick<Deps, "kv" | "tenant" | "connections">, connectorId: string, codeVerifier: string): Promise<string> {
+  // Only the owner's legacy scope may lack a tenant id; a customer prefix without one is a bug.
+  if (!deps.tenant.id && isCustomerTenantPrefix(deps.tenant.prefix)) throw new Error("OAuth state needs a tenant id");
   const state = await deps.connections.issueState(connectorId, codeVerifier);
   if (deps.tenant.id) {
     await new ConnectLegIndex(deps.kv).put("oauth", state, { tenantId: deps.tenant.id, connectorId }, OAUTH_STATE_TTL_SECONDS);
