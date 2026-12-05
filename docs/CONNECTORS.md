@@ -418,7 +418,8 @@ Initial scope plan (verify each against the provider's current docs when impleme
    `${prefix}:conn:google:tokens` does not, decrypt with the old AAD
    (`sidekiqq:google-refresh-token:v1`), map fields (`refreshToken` → refresh token, `email` →
    account, `scope` → granted scopes, `connectedAt`), re-encrypt with the new AAD and write it. Keep reading the old key for one release, then delete it. `/api/google/connect`
-   and `/api/google/callback` stay as aliases of the generic routes for one release.
+   and `/api/google/callback` stay as aliases of the generic routes for one release. (`/api/google/connect` was removed in
+   accounts slice A2-iii; `/api/google/callback` stays while it is Google's registered redirect URI.)
 4. Every direct `deps.workspace()` caller moves to `invokeCapability`: the Claude tools
    (`caller: "ask"`), the cron scanner (`"cron"`) and the briefing (`"brief"`). After this step
    `deps.workspace()` is removed, so nothing skips the policy or the audit log. Claude tools keep their names where possible (`search_gmail` becomes `search_email` with the old name kept as an alias for one

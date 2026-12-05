@@ -65,7 +65,7 @@ export function googlePeopleApi(auth: OAuth2Client): PeopleApi {
 
 export class ContactsAccessError extends Error {
   constructor() {
-    super("Google Contacts access isn't granted. The owner must reconnect Google at /api/google/connect.");
+    super("Google Contacts access isn't granted. Please reconnect Google on the Connections screen.");
     this.name = "ContactsAccessError";
   }
 }

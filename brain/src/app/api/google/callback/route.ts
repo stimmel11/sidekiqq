@@ -1,5 +1,5 @@
 import { getDeps } from "@/lib/deps";
-import { googleOAuth } from "@/lib/connectors/google/oauth";
+import { completeConnect } from "@/lib/connecting";
 import { CONNECT_RESULT_TEXT, type ConnectResult } from "@/lib/connectors/oauth";
 
 export const runtime = "nodejs";
@@ -14,14 +14,15 @@ function page(status: number, title: string, message: string): Response {
 }
 
 /**
- * Google's OAuth redirect target (the registered redirect URI). Validates `state`, exchanges the
- * code, stores the refresh token encrypted. Shared with the generic connections flow; this one
+ * Google's OAuth redirect target (the registered redirect URI). Finds the tenant from the `state`'s
+ * global entry (lib/connecting.ts), validates `state`, exchanges the code, stores the refresh token
+ * encrypted in that tenant's connections. Shared with the generic connections flow; this one
  * shows a small page, `/api/connections/google/callback` redirects to the dashboard.
  */
 export async function GET(req: Request): Promise<Response> {
   let result: ConnectResult;
   try {
-    result = await googleOAuth.complete(getDeps(), new URL(req.url).searchParams);
+    result = await completeConnect(getDeps(), "google", new URL(req.url).searchParams);
   } catch (err) {
     console.error("[google] callback failed", err);
     result = { code: "failed" };

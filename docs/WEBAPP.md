@@ -111,7 +111,7 @@ other than the owner signs in.
 | `g:sess:<sha256(sessionId)>` | `{ tenantId, deviceId, createdAt, lastSeenAt }` | Web sessions (§4.1) |
 | `g:pair:<sha256(code)>` | `{ tenantId, label }`, TTL | Pairing code → tenant |
 | `g:invite:<sha256(code)>` | `{ createdAt }`, TTL, single use | Invite-only sign-up (§3.3) |
-| `g:oauth:<state>` / `g:ticket:<ticket>` | `{ tenantId, connectorId }`, TTL | Unauthenticated OAuth legs (§3.4) |
+| `g:oauth:<sha256(state)>` / `g:ticket:<sha256(ticket)>` | `{ tenantId, connectorId }`, TTL, single use | Unauthenticated OAuth legs (§3.4) |
 | `g:push:<sha256(endpoint)>` / `g:fcm:<sha256(token)>` | `{ tenantId, deviceId }` | One push target belongs to one device in one tenant (§5) |
 | `g:tenants` | hash of tenantId → `{ prefix, googleConnected }` | Cron fan-out (§3.8) |
 | `g:rl:*` | counters | Per-IP limits (login, pairing) |
@@ -182,7 +182,8 @@ Rules that keep the legacy prefix safe:
   plus `connectorId` (single use, GETDEL, same TTLs as today), and the PKCE verifier stays under
   the tenant prefix. The callback takes the tenant only from that record, never from a query
   parameter, and rejects a record whose `connectorId` differs from the route's. The legacy public
-  `/api/google/connect` and `/api/google/callback` aliases are deleted before A2.
+  `/api/google/connect` alias was deleted in A2-iii; `/api/google/callback` stays until the owner
+  moves Google's registered redirect URI to `/api/connections/google/callback`.
 - On callback, the connected provider account is shown on the Connections screen. One Google
   account may be connected to only one tenant (`g:ident:gmail:<sha256(sub)>`), so a customer
   can't attach someone else's mailbox via a shared sign-in.
@@ -628,10 +629,22 @@ Multi-tenant accounts (before any second customer):
   tenant; the pair route creates the device in the tenant the code names (`depsForTenant`: unknown,
   `deleting` or mismatched tenant → 401, code used up). Owner codes minted before A2-ii, or while the
   owner record is unreadable, still redeem from the legacy owner key into the owner tenant only;
-  the two stores never mint the same live digits. API unchanged. Remaining A2: `g:oauth`/`g:ticket`,
-  `g:push`/`g:fcm`, then delete `/api/google/connect`. `/api/google/callback` is the registered
-  Google redirect URI, so deleting it needs the owner to change the URI in Google Cloud first
-  (`[needs-human]`).
+  the two stores never mint the same live digits. API unchanged.
+  **A2-iii done 2026-12-05 (`crew/oauth-legs`):** `lib/platform/connect-legs.ts`
+  (`g:ticket:<sha256(ticket)>`, 5 min, and `g:oauth:<sha256(state)>`, 10 min → `{ tenantId,
+  connectorId }`, GETDEL; an unreadable entry is destroyed and never falls back) and
+  `lib/connecting.ts`. The connect POST and the dashboard Connect button mint for the owner tenant;
+  `GET /api/connections/:id/connect?ticket=` opens the provider for the tenant the ticket names
+  (refused for another connector or a missing/`deleting` tenant). Every OAuth flow writes its state
+  through `issueOAuthState` (static test): PKCE verifier under the tenant prefix, global entry
+  naming tenant + connector. Both callbacks (`/api/connections/:id/callback`, `/api/google/callback`)
+  take the tenant from that entry only, refuse an entry for another connector (and burn its state),
+  and destroy the tenant's state whatever the outcome (cancelled callbacks too). Tickets/states
+  minted before the release, or while the owner record is unreadable, still work from the owner's
+  legacy prefix, owner tenant only. `/api/google/connect` (alias) deleted; `GoogleTokenStore` lost
+  its ticket/state wrappers. Remaining A2: `g:push`/`g:fcm`. `/api/google/callback` is the
+  registered Google redirect URI, so deleting it needs the owner to change the URI in Google Cloud
+  first (`[needs-human]`).
 - **A3** Google sign-in, invite codes, v2 sessions, per-tenant profile, session-auth
   pair-code, platform connector-request queue.
 - **A4** Tenant DEKs and v2 connection AAD.

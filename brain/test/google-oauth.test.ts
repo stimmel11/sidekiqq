@@ -2,7 +2,7 @@ import { google } from "googleapis";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setDeps } from "@/lib/deps";
 import { pkceChallenge } from "@/lib/crypto";
-import { GET as connectGet } from "@/app/api/google/connect/route";
+import { GET as connectGet, POST as connectPost } from "@/app/api/connections/[connectorId]/connect/route";
 import { GET as callbackGet } from "@/app/api/google/callback/route";
 import { makeDeps, req } from "./fakes";
 
@@ -24,14 +24,17 @@ describe("Google OAuth uses PKCE (docs/CONNECTORS.md §7)", () => {
   it("connect sends an S256 challenge; the verifier stays server-side with the state", async () => {
     const deps = makeDeps();
     setDeps(deps);
-    const res = await connectGet(req("GET", "/api/google/connect", { headers: OWNER }));
+    const G = { params: Promise.resolve({ connectorId: "google" }) };
+    const minted = await connectPost(req("POST", "/api/connections/google/connect", { headers: OWNER }), G);
+    const link = new URL(((await minted.json()) as { url: string }).url);
+    const res = await connectGet(req("GET", link.pathname + link.search), G);
     expect(res.status).toBe(307);
     const loc = new URL(res.headers.get("location")!);
     expect(loc.searchParams.get("code_challenge_method")).toBe("S256");
     const challenge = loc.searchParams.get("code_challenge")!;
     expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(loc.toString()).not.toContain("code_verifier");
-    const verifier = await deps.googleTokens.consumeState(loc.searchParams.get("state")!);
+    const verifier = await deps.connections.consumeState("google", loc.searchParams.get("state")!);
     expect(verifier).toBeTruthy();
     expect(pkceChallenge(verifier!)).toBe(challenge);
   });
@@ -47,11 +50,11 @@ describe("Google OAuth uses PKCE (docs/CONNECTORS.md §7)", () => {
     expect(bad.status).toBe(400);
     expect(getToken).not.toHaveBeenCalled();
 
-    const state = await deps.googleTokens.issueState("verifier-abcdefghijklmnopqrstuvwxyz-0123456789");
+    const state = await deps.connections.issueState("google", "verifier-abcdefghijklmnopqrstuvwxyz-0123456789");
     const res = await callbackGet(req("GET", `/api/google/callback?code=c1&state=${state}`));
     expect(res.status).toBe(500); // our fake exchange failed
     expect(getToken).toHaveBeenCalledWith({ code: "c1", codeVerifier: "verifier-abcdefghijklmnopqrstuvwxyz-0123456789" });
     // State is single use.
-    expect(await deps.googleTokens.consumeState(state)).toBeNull();
+    expect(await deps.connections.consumeState("google", state)).toBeNull();
   });
 });
