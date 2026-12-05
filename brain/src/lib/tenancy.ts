@@ -87,18 +87,24 @@ async function verified(deps: Deps, deviceId: string, tokenHash: string): Promis
   return device;
 }
 
+/**
+ * The deps for a tenant named by a global index entry (`g:devtok`, `g:pair`), or null when the
+ * tenant is unknown, not `active`, or its record doesn't resolve to that same id. The owner
+ * tenant resolves through `ownerTenantDeps` (its record is cached per process).
+ */
+export async function depsForTenant(base: Deps, tenantId: string): Promise<Deps | null> {
+  if (tenantId === (await ownerTenantId(base))) return ownerTenantDeps(base);
+  const record = await base.tenants.get(tenantId);
+  if (!record || record.status !== "active") return null;
+  const deps = record.role === "owner" ? await ownerTenantDeps(base) : customerTenantDeps(base, record);
+  return deps.tenant.id === tenantId ? deps : null;
+}
+
 async function viaGlobalIndex(base: Deps, index: DeviceTokenIndex, tokenHash: string): Promise<ResolvedDevice | null> {
   const entry = await index.get(tokenHash);
   if (!entry) return null;
-  let deps: Deps;
-  if (entry.tenantId === (await ownerTenantId(base))) {
-    deps = await ownerTenantDeps(base);
-  } else {
-    const record = await base.tenants.get(entry.tenantId);
-    if (!record || record.status !== "active") return null;
-    deps = record.role === "owner" ? await ownerTenantDeps(base) : customerTenantDeps(base, record);
-    if (deps.tenant.id !== entry.tenantId) return null;
-  }
+  const deps = await depsForTenant(base, entry.tenantId);
+  if (!deps) return null;
   const device = await verified(deps, entry.deviceId, tokenHash);
   return device ? { device, deps } : null;
 }
