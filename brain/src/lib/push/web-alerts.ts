@@ -112,7 +112,8 @@ export async function deliverWebPush(deps: Deps, msg: PushMessage): Promise<WebP
               break;
             case "gone":
             case "blocked":
-              await deps.webPushSubs.clearIfEndpoint(d.id, sub.endpoint);
+              // Only a push-service "gone" lets a rotated subscription replace it; a blocked endpoint doesn't.
+              await deps.webPushSubs.clearIfEndpoint(d.id, sub.endpoint, { tombstone: outcome.status === "gone" });
               break;
             case "rate_limited":
               await deps.webPushSubs.backOff(sub.endpoint, outcome.retryAfterSeconds);
