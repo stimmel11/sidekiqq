@@ -276,6 +276,13 @@ export const FcmRegisterSchema = z.object({
 export const WebPushRegisterSchema = z.object({
   transport: z.literal("webpush"),
   subscription: WebPushSubscriptionSchema,
+  /**
+   * Set only by the service worker's `pushsubscriptionchange` handler: the endpoint the browser
+   * rotated away from. The brain stores the new subscription only if this device still holds that
+   * endpoint (or the push service just told us it was gone), so a rotation never turns alerts on
+   * for a session that didn't tap "Turn on alerts" (docs/WEBAPP.md §5).
+   */
+  replaces: z.string().min(1).max(MAX_PUSH_ENDPOINT_LENGTH).optional(),
 });
 export const RegisterDeviceSchema = z.union([WebPushRegisterSchema, FcmRegisterSchema]);
 export type RegisterDeviceRequest = z.infer<typeof RegisterDeviceSchema>;
