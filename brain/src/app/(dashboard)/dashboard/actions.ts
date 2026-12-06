@@ -39,6 +39,29 @@ export async function createPairCodeAction(_prev: PairCodeState, form: FormData)
   }
 }
 
+// ------------------------------------------------------------------------- alert privacy
+
+const DEVICES = "/dashboard/devices";
+
+/**
+ * "Alerts hide content" (docs/WEBAPP.md §5): account-wide, for browser notifications. `on=1` hides,
+ * `on=0` shows; anything else is refused. Only an outcome code goes in the redirect.
+ */
+export async function setAlertsHideContentAction(form: FormData): Promise<void> {
+  await requireOwnerSession();
+  const on = str(form, "on");
+  let to = `${DEVICES}?done=${on === "1" ? "alerts_hidden" : "alerts_shown"}`;
+  try {
+    if (on !== "1" && on !== "0") throw new HttpError(400, "bad value", "bad_value");
+    await getDeps().alertSettings.setHideContent(on === "1");
+  } catch (err) {
+    if (!(err instanceof HttpError)) console.error("[dashboard] alert setting change failed", err);
+    to = `${DEVICES}?error=alerts_save`;
+  }
+  revalidatePath(DEVICES);
+  redirect(to);
+}
+
 // ------------------------------------------------------------------------- connections
 
 const CONNECTIONS = "/dashboard/connections";
