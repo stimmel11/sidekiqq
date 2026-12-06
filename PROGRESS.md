@@ -77,7 +77,7 @@ This file is the build crew's memory. Every session (human or bot) reads it firs
 - 2026-12-02: Web app slice 3b-ii-a (`crew/alerts-fallback`): 60 s `/api/alerts` fallback in the web app as the session (baseline cursor, cards hidden only when Web Push really reaches the browser). 1219 brain tests.
 - 2026-12-03: Accounts slice A2-ii (`crew/pair-index`): pairing codes in the global `g:pair` index name their tenant; legacy owner codes still redeem; pair rate limit under `g:rl:pair`. No API changes. 1236 brain tests after merging #59.
 - 2026-12-04: Web app slice 3b-ii-b-i (`crew/push-sub-change`): service worker `pushsubscriptionchange` re-registers a rotated Web Push subscription (`replaces` on `POST /api/devices/register`, 409 `not_subscribed` unless this browser already had alerts on). 1245 brain tests.
-- 2026-12-05: Accounts slice A2-iii (`crew/oauth-legs`): global `g:ticket`/`g:oauth` connect legs name their tenant + connector; legacy owner nonces still work; `/api/google/connect` alias removed. 1254 brain tests.
+- 2026-12-05: Accounts slice A2-iii (`crew/oauth-legs`): global `g:ticket`/`g:oauth` connect legs name their tenant + connector; legacy owner nonces still work; `/api/google/connect` alias removed. 1280 brain tests after merging #61.
 
 ## Backlog (top = next)
 
