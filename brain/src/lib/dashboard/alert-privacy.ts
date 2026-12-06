@@ -1,6 +1,6 @@
 /** Fixed texts for the Devices screen's "Alerts hide content" outcome codes (never echoes the query). */
 const DONE: Record<string, string> = {
-  alerts_hidden: "Browser notifications now show only “You have a new alert”.",
+  alerts_hidden: "New browser notifications now show only “You have a new alert”. Phone app notifications still show the text.",
   alerts_shown: "Browser notifications now show the alert's title and text.",
 };
 const ERRORS: Record<string, string> = {

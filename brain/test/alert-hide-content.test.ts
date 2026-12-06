@@ -10,6 +10,9 @@ import { buildWebPushPayload, deliverWebPush, HIDDEN_ALERT_BODY, HIDDEN_ALERT_TI
 import { renderServiceWorker } from "@/lib/pwa/sw";
 import type { KV } from "@/lib/kv";
 import type { WebPushSubscription } from "@/lib/models";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { HideContentSwitch } from "@/app/(dashboard)/dashboard/devices/HideContentSwitch";
 import { makeDeps, MemoryKV, pairDevice, type TestDeps } from "./fakes";
 
 /** "Alerts hide content" (docs/WEBAPP.md §5): account setting, Web Push payload, Devices action. */
@@ -238,5 +241,27 @@ describe("setAlertsHideContentAction (Devices screen)", () => {
     expect(alertPrivacyNotice({ done: "<script>" })).toBeNull();
     expect(alertPrivacyNotice({ done: "__proto__", error: "constructor" })).toBeNull();
     expect(alertPrivacyNotice({})).toBeNull();
+  });
+});
+
+describe("HideContentSwitch markup", () => {
+  const html = (hidden: boolean | null) => renderToStaticMarkup(createElement(HideContentSwitch, { hidden }));
+  it("on: checked switch that posts on=0", () => {
+    const h = html(true);
+    expect(h).toContain('role="switch"');
+    expect(h).toContain('aria-checked="true"');
+    expect(h).toMatch(/name="on" value="0"/);
+  });
+  it("off: unchecked switch that posts on=1", () => {
+    const h = html(false);
+    expect(h).toContain('aria-checked="false"');
+    expect(h).toMatch(/name="on" value="1"/);
+  });
+  it("unreadable: no switch pretending a state, a button that saves hidden", () => {
+    const h = html(null);
+    expect(h).not.toContain('role="switch"');
+    expect(h).not.toContain("aria-checked");
+    expect(h).toContain("Keep content hidden");
+    expect(h).toMatch(/name="on" value="1"/);
   });
 });

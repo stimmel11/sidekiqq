@@ -453,6 +453,20 @@ cards (they are still in the log and on Today); the component has no rendered (j
 `lib/alerts/browser-api.ts` is tested. **Remaining (3b-ii-b):** `pushsubscriptionchange`, "Alerts hide content", and
 clearing on device revoke once the revoke route exists.
 
+**Status (slice 3b-ii-b-ii, 2026-12-06, `crew/alerts-hide-content`):** "Alerts hide content". An account-wide
+setting at `<prefix>:settings:alerts` (`AlertSettingsStore`, `lib/push/alert-settings.ts`, on `TenantDeps`; absent =
+content shown, as before). With it on, `deliverWebPush` sends only `{ title: "SideKiqq", body: "You have a new alert.
+Open SideKiqq to see it.", kind?, importance? }`: no alert text, no client, no ids. `kind` still picks where a tap goes
+and CRITICAL still stays on screen. It fails closed: if the setting can't be read or parsed at send time, content is
+hidden. The Devices screen's "Alerts on this browser" card has the switch (server action
+`setAlertsHideContentAction`, owner session, only `on=1|0`, outcome codes in the redirect only); when the setting can't
+be read the card shows a "Keep content hidden" button instead of a switch. The alert log, the in-app alert cards and
+Today keep the full text (they are behind sign-in). Known gaps: FCM to the native apps is not covered yet (the phone
+builds its own notification from the data); hidden alerts carry no ids, so the worker sets no `tag` and each one stacks
+as its own notification; alerts already queued at a push service (TTL 24 h) before the switch was turned on still show
+their text. **Remaining (3b-ii-b):** `pushsubscriptionchange` (open PR #61) and clearing on device revoke once the
+revoke route exists.
+
 ---
 
 ## 6. Browser tap-to-talk
