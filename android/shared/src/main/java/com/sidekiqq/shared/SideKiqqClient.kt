@@ -14,6 +14,8 @@ import com.sidekiqq.shared.model.Device
 import com.sidekiqq.shared.model.DeviceCommand
 import com.sidekiqq.shared.model.Draft
 import com.sidekiqq.shared.model.FollowUp
+import com.sidekiqq.shared.model.IngestMessagesRequest
+import com.sidekiqq.shared.model.IngestMessagesResponse
 import com.sidekiqq.shared.model.ItemsResponse
 import com.sidekiqq.shared.model.PairRequest
 import com.sidekiqq.shared.model.PairResponse
@@ -185,6 +187,19 @@ class SideKiqqClient(
             setBody(AckCommandRequest(result))
         }.ensureOkUnit()
     }
+
+    /**
+     * Reports messages this phone could read from allowlisted apps' notifications
+     * (POST /api/messages/ingest; phone tokens only). Stores only: nothing is sent and the reply
+     * never asks the phone to act. 429 `busy` = retry with backoff; 409 `channel_off` = stop
+     * reporting that app; stop reporting any `mutedThreads` key.
+     */
+    suspend fun ingestMessages(request: IngestMessagesRequest): IngestMessagesResponse =
+        http.post(url("/api/messages/ingest")) {
+            auth()
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.ensureOk().body()
 
     /**
      * Exchanges a one-time pairing code for a long-lived device token.

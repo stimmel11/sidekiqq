@@ -327,3 +327,67 @@ data class CreateCommandResponse(
 
 @Serializable
 data class AckCommandRequest(val result: CommandResult)
+
+// --- Channels: POST /api/messages/ingest (docs/CHANNELS.md §5.1). Read-only: nothing here sends. ---
+
+/** Devices only see phone numbers or display names; API ids come from provider/Meta webhooks only. */
+@Serializable
+enum class IngestHandleKind {
+    @SerialName("phone") PHONE,
+    @SerialName("name") NAME,
+}
+
+@Serializable
+enum class MessageDirection {
+    @SerialName("in") IN,
+    /** The owner's own message (e.g. a MessagingStyle entry from the device user). */
+    @SerialName("out") OUT,
+}
+
+@Serializable
+enum class AttachmentKind {
+    @SerialName("image") IMAGE,
+    @SerialName("audio") AUDIO,
+    @SerialName("video") VIDEO,
+    @SerialName("file") FILE,
+    @SerialName("other") OTHER,
+}
+
+@Serializable
+data class IngestSender(val handle: String, val handleKind: IngestHandleKind, val name: String? = null)
+
+@Serializable
+data class IngestAttachment(val kind: AttachmentKind, val note: String? = null)
+
+@Serializable
+data class IngestMessage(
+    /** The source's stable conversation id (shortcut/conversation id or LocusId), never the title. */
+    val threadKey: String,
+    val threadTitle: String = "",
+    val isGroup: Boolean = false,
+    val direction: MessageDirection = MessageDirection.IN,
+    val from: IngestSender,
+    /** ISO-8601 with offset. */
+    val at: String,
+    val text: String,
+    /** false when a notification preview may be cut off. */
+    val textComplete: Boolean,
+    val attachments: List<IngestAttachment> = emptyList(),
+    val externalId: String? = null,
+)
+
+/** The app the notifications came from. The brain maps the package to a channel kind; unknown packages get 400. */
+@Serializable
+data class IngestChannel(val appPackage: String, val label: String = "")
+
+/** At most 50 messages and 64 KB per call. */
+@Serializable
+data class IngestMessagesRequest(val channel: IngestChannel, val messages: List<IngestMessage>)
+
+@Serializable
+data class IngestMessagesResponse(
+    val accepted: Int = 0,
+    val duplicates: Int = 0,
+    /** threadKeys the owner muted: stop reporting those. */
+    val mutedThreads: List<String> = emptyList(),
+)
