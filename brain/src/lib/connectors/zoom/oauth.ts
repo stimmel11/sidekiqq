@@ -1,3 +1,4 @@
+import { issueOAuthState } from "../../platform/connect-legs";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
 import type { ConnectResult, OAuthFlow } from "../oauth";
@@ -22,7 +23,7 @@ export const zoomOAuth: OAuthFlow = {
     const auth = deps.zoomAuth();
     if (!auth) throw new ZoomAuthError("Zoom is not configured on this brain (set ZOOM_CLIENT_ID and ZOOM_CLIENT_SECRET).");
     const pkce = pkcePair();
-    const state = await deps.connections.issueState(ZOOM_CONNECTOR_ID, pkce.verifier);
+    const state = await issueOAuthState(deps, ZOOM_CONNECTOR_ID, pkce.verifier);
     return auth.authorizeUrl({ state, codeChallenge: pkce.challenge });
   },
 

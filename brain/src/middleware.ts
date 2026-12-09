@@ -7,7 +7,7 @@ import { nextWithShellHeaders } from "./lib/pwa/shell";
  * Edge pre-filter: reject API calls without any bearer/secret header before they reach a
  * function. Real token verification happens in the route (lib/auth.ts) against Redis.
  */
-const PUBLIC = ["/api/devices/pair", "/api/google/callback", "/api/google/connect", "/api/health"];
+const PUBLIC = ["/api/devices/pair", "/api/google/callback", "/api/health"];
 /** Browser legs of the generic connect flow: a single-use ticket (connect) or OAuth state (callback) is the check. */
 const PUBLIC_CONNECTIONS = /^\/api\/connections\/[a-z][a-z0-9-]{0,39}\/(connect|callback)$/;
 /** Owner connection routes also accept the dashboard session cookie (checked in the route, lib/auth.ts). */
