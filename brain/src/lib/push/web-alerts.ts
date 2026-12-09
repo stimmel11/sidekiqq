@@ -88,6 +88,12 @@ export async function deliverWebPush(deps: Deps, msg: PushMessage): Promise<WebP
         try {
           const sub = await deps.webPushSubs.get(d.id);
           if (!sub) return;
+          // Another device (maybe another account on the same browser) registered this endpoint
+          // since: never send it this device's alerts; drop the stale copy.
+          if (!(await deps.webPushSubs.mayDeliver(d.id, sub.endpoint))) {
+            await deps.webPushSubs.clearIfEndpoint(d.id, sub.endpoint);
+            return;
+          }
           if (await deps.webPushSubs.backingOff(sub.endpoint)) return;
           result.attempted++;
           const outcome: WebPushOutcome = await withTimeout(sender.send(sub, payload, opts), WEB_PUSH_TOTAL_TIMEOUT_MS);

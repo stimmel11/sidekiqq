@@ -1,6 +1,7 @@
 import { config } from "./env";
 import { legacyOwnerPrefix } from "./platform/keys";
 import { TenantRegistry } from "./platform/tenants";
+import { tenantPrefixLookup } from "./platform/push-targets";
 import { keyRingFromEnv } from "./crypto";
 import { UpstashKV, type KV } from "./kv";
 import { createRepos, type Repos } from "./repos";
@@ -125,10 +126,12 @@ export function tenantDeps(platform: PlatformDeps, tenant: TenantScope): TenantD
   const { kv, clock } = platform;
   const prefix = tenant.prefix;
   if (!prefix) throw new Error("tenant prefix is required");
+  const prefixOf = tenantPrefixLookup(platform.tenants);
   const repos = createRepos(kv, {
     prefix,
     clock,
     tenantId: tenant.id,
+    tenantPrefixOf: prefixOf,
     conversationTtlSeconds: config.conversationTtlSeconds(),
     conversationMaxMessages: config.conversationMaxMessages(),
     alertRetentionDays: config.alertLogDays(),
@@ -184,7 +187,7 @@ export function tenantDeps(platform: PlatformDeps, tenant: TenantScope): TenantD
           save: (draftId, room) => repos.drafts.setVideoRoom(draftId, room),
         },
       })),
-    webPushSubs: new WebPushStore(kv, prefix, keyRingFromEnv),
+    webPushSubs: new WebPushStore(kv, prefix, keyRingFromEnv, { tenantId: tenant.id, prefixOf }),
   };
   return self;
 }

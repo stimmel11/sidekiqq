@@ -13,6 +13,7 @@ import { FollowUpsRepo } from "./followups";
 import { PairingRepo } from "./pairing";
 import { StateRepo } from "./state";
 import { TimelineRepo } from "./timeline";
+import type { TenantPrefixLookup } from "../platform/push-targets";
 
 export interface Repos {
   commitments: CommitmentsRepo;
@@ -40,6 +41,8 @@ export interface RepoOptions {
   clock?: () => Date;
   /** The tenant these repos belong to (accounts A2-i); devices then write the global token index. */
   tenantId?: string | null;
+  /** Lets devices keep the global FCM index across tenants (accounts A2-iv). */
+  tenantPrefixOf?: TenantPrefixLookup | null;
 }
 
 export function createRepos(kv: KV, o: RepoOptions): Repos {
@@ -51,7 +54,7 @@ export function createRepos(kv: KV, o: RepoOptions): Repos {
     timeline: new TimelineRepo(kv, o.prefix, clock),
     decisions: new DecisionsRepo(kv, o.prefix, clock),
     drafts: new DraftsRepo(kv, o.prefix, clock),
-    devices: new DevicesRepo(kv, o.prefix, clock, o.tenantId ?? null),
+    devices: new DevicesRepo(kv, o.prefix, clock, o.tenantId ?? null, o.tenantPrefixOf ?? null),
     conversations: new ConversationsRepo(kv, o.prefix, o.conversationTtlSeconds, o.conversationMaxMessages),
     pairing: new PairingRepo(kv, o.prefix),
     state: new StateRepo(kv, o.prefix),

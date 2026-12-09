@@ -25,6 +25,8 @@ export async function nudgeCommandTarget(deps: Deps, target: DeviceRecord, comma
   const push = deps.push();
   if (!push.enabled) return "push_disabled";
   const token = target.fcmToken;
+  // Another device (maybe in another account) registered this token since: not this device's to nudge.
+  if (!(await deps.repos.devices.mayPush(target.id, token).catch(() => true))) return "no_token";
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const res = await Promise.race([
