@@ -41,6 +41,11 @@ export function tenantPrefixFor(tenantId: string): string {
   return `${platformRoot()}:t:${tenantId}`;
 }
 
+/** True when `prefix` has the shape of a customer tenant's prefix (`${root}:t:<id>`). */
+export function isCustomerTenantPrefix(prefix: string): boolean {
+  return prefix.startsWith(`${platformRoot()}:t:`);
+}
+
 /** True when `prefix` is a valid prefix for this tenant: its own `t:` prefix, or the legacy root for the owner. */
 export function isAllowedTenantPrefix(prefix: string, tenantId: string, role: "owner" | "customer"): boolean {
   if (!isTenantId(tenantId)) return false;

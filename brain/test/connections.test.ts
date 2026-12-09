@@ -257,11 +257,11 @@ describe("GoogleTokenStore adapter", () => {
   });
 
   it("state round-trips the PKCE verifier", async () => {
-    const g = new GoogleTokenStore(new ConnectionStore(new MemoryKV(), "t", () => ({ current: randomBytes(32) })));
+    const c = new ConnectionStore(new MemoryKV(), "t", () => ({ current: randomBytes(32) }));
     const pkce = pkcePair();
-    const state = await g.issueState(pkce.verifier);
-    expect(await g.consumeState(state)).toBe(pkce.verifier);
-    expect(await g.consumeState(state)).toBeNull();
+    const state = await c.issueState("google", pkce.verifier);
+    expect(await c.consumeState("google", state)).toBe(pkce.verifier);
+    expect(await c.consumeState("google", state)).toBeNull();
   });
 });
 

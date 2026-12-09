@@ -80,10 +80,9 @@ Pairing / owner endpoints (not device-token auth):
 |---|---|---|---|
 | POST | /api/devices/pair-code | owner secret header | `{ "label"?: string }` → `{ "code": "123456", "expiresAt": string, "ttlSeconds": number }` |
 | POST | /api/devices/pair | none (one-time code, rate-limited per IP) | `{ "code": string, "device": "watch"\|"glasses"\|"medallion"\|"phone"\|"reachy", "name"?: string }` (`web` is refused with 400: browsers never pair) → `{ "token": string, "deviceId": string, "device": string }` |
-| POST | /api/google/connect | owner secret header | → `{ "url": string, "expiresAt": string }` (one-time browser link). Alias of the connections route below for one release |
 | GET | /api/connections | owner secret header or dashboard session | → `{ "items": Connection[] }` |
-| POST | /api/connections/:connectorId/connect | owner secret header or dashboard session | → `{ "url": string, "expiresAt": string }` (single-use 5-min link; `GET` on it starts the provider sign-in) |
-| GET | /api/connections/:connectorId/callback | none (single-use OAuth `state` + PKCE) | redirects to `/dashboard/connections?connect=<code>` |
+| POST | /api/connections/:connectorId/connect | owner secret header or dashboard session | → `{ "url": string, "expiresAt": string }` (single-use 5-min link; `GET` on it starts the provider sign-in for the tenant that minted it). The old `/api/google/connect` alias was removed in A2-iii |
+| GET | /api/connections/:connectorId/callback | none (single-use OAuth `state` + PKCE; the state's global entry names the tenant and connector) | redirects to `/dashboard/connections?connect=<code>`. `/api/google/callback` (Google's registered redirect URI) works the same way and shows a small page |
 | POST | /api/connections/:connectorId/disconnect | owner secret header or dashboard session | → `{ "ok": true, "revoked": boolean }` (provider revoke is best effort; the stored sign-in is always deleted) |
 | POST | /api/connections/:connectorId/capabilities | owner secret header or dashboard session | `{ "enabled": CapabilityId[] }` → `Connection`. Only that connector's own capabilities; tiers are fixed in code |
 | GET / POST | /api/connector-requests | owner secret header | "Request a connector" log, see `docs/CONNECTOR_REQUESTS.md`. Logging a request builds, connects and enables nothing |
