@@ -24,9 +24,8 @@ All endpoints take and return JSON and require `Authorization: Bearer <device to
 | GET/POST | `/api/cron/scan` | `Authorization: Bearer $CRON_SECRET` (Vercel Cron, daily on Hobby / every 30 min on Pro) |
 | POST | `/api/devices/pair-code` | **Owner secret** (`Authorization: Bearer $OWNER_SECRET` or `X-Owner-Secret`). Body `{ label? }` → `{ code, expiresAt, ttlSeconds }` |
 | POST | `/api/devices/pair` | **No auth.** `{ code, device, name? }` → `{ token, deviceId, device }` |
-| POST | `/api/google/connect` | **Owner secret** (header). → `{ url, expiresAt }`: a one-time browser link (`?ticket=`, 5 min) |
-| GET | `/api/google/connect` | Owner secret header **or** one-time `?ticket=`. Redirects to Google consent. `?secret=` is refused (it would be logged). |
-| GET | `/api/google/callback` | OAuth redirect target |
+| POST | `/api/connections/google/connect` | **Owner secret** (header) or dashboard session. → `{ url, expiresAt }`: a one-time browser link (`?ticket=`, 5 min). `GET` on it redirects to Google consent; `?secret=` is refused (it would be logged). The old `/api/google/connect` alias was removed. |
+| GET | `/api/google/callback` | Google's OAuth redirect target |
 | GET | `/api/drafts` | *Extension:* pending drafts awaiting approval |
 | POST | `/api/drafts/:id/discard` | *Extension:* discard a pending draft (never sends) |
 | GET | `/api/health` | *Extension:* unauthenticated liveness |
@@ -125,7 +124,8 @@ curl -s -X POST localhost:3000/api/ask -H "Authorization: Bearer $TOKEN" -H 'con
    `ANTHROPIC_API_KEY`, `OWNER_SECRET`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `GOOGLE_CLIENT_ID`,
    `GOOGLE_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `CRON_SECRET`, `APP_URL`, an STT key, and
    `FIREBASE_SERVICE_ACCOUNT_JSON`). Deploy.
-5. **Connect Google**: `curl -s -X POST https://<your-domain>/api/google/connect -H "Authorization: Bearer $OWNER_SECRET"`
+5. **Connect Google**: press **Connect** on the dashboard's Connections screen, or
+   `curl -s -X POST https://<your-domain>/api/connections/google/connect -H "Authorization: Bearer $OWNER_SECRET"`
    returns a one-time `url`; open it in a browser within 5 minutes and approve. (Never put the owner secret in a URL.)
 6. **Cron**: `vercel.json` schedules `/api/cron/scan` once a day at 13:00 UTC, because the owner's Vercel team is on Hobby
    (daily crons only). On Pro, change it to `"*/30 * * * *"`. The scan route sets `maxDuration = 300`.

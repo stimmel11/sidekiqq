@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setDeps } from "@/lib/deps";
 import { makeDeps, msg, req, ScriptedLLM, toolUse } from "./fakes";
 import { GET as scan } from "@/app/api/cron/scan/route";
-import { GET as connectGet, POST as connectPost } from "@/app/api/google/connect/route";
+import { GET as connectGet, POST as connectPost } from "@/app/api/connections/[connectorId]/connect/route";
 import { executeTool } from "@/lib/assistant/tools";
 import { buildMulticast, INVALID_TOKEN_CODES } from "@/lib/push";
 import { localDay, normalizeOwnerDate } from "@/lib/util";
@@ -134,7 +134,9 @@ describe("FCM payload", () => {
   });
 });
 
-describe("/api/google/connect never takes the owner secret in the URL", () => {
+describe("connecting Google never takes the owner secret in the URL", () => {
+  // The /api/google/connect alias was removed in A2-iii; the generic route is the only way in.
+  const G = { params: Promise.resolve({ connectorId: "google" }) };
   it("refuses ?secret=, requires owner auth, and issues single-use tickets", async () => {
     process.env.GOOGLE_CLIENT_ID = "cid.apps.googleusercontent.com";
     process.env.GOOGLE_CLIENT_SECRET = "csecret";
@@ -142,25 +144,26 @@ describe("/api/google/connect never takes the owner secret in the URL", () => {
     try {
       const deps = makeDeps();
       setDeps(deps);
-      expect((await connectGet(req("GET", "/api/google/connect?secret=test-owner-secret-0123456789"))).status).toBe(400);
-      expect((await connectGet(req("GET", "/api/google/connect"))).status).toBe(401);
-      expect((await connectGet(req("GET", "/api/google/connect?ticket=not-a-real-ticket-123"))).status).toBe(401);
-      expect((await connectPost(req("POST", "/api/google/connect"))).status).toBe(401);
+      const base = "/api/connections/google/connect";
+      expect((await connectGet(req("GET", `${base}?secret=test-owner-secret-0123456789`), G)).status).toBe(400);
+      expect((await connectGet(req("GET", base), G)).status).toBe(401);
+      expect((await connectGet(req("GET", `${base}?ticket=not-a-real-ticket-123`), G)).status).toBe(401);
+      expect((await connectPost(req("POST", base), G)).status).toBe(401);
 
-      const res = await connectPost(req("POST", "/api/google/connect", { headers: OWNER }));
+      const res = await connectPost(req("POST", base, { headers: OWNER }), G);
       expect(res.status).toBe(200);
       const { url } = (await res.json()) as { url: string };
       const link = new URL(url);
       expect(link.origin).toBe("https://brain.example.com");
       expect(link.searchParams.has("secret")).toBe(false);
 
-      const first = await connectGet(req("GET", `${link.pathname}${link.search}`));
+      const first = await connectGet(req("GET", `${link.pathname}${link.search}`), G);
       expect(first.status).toBe(307);
       expect(first.headers.get("location")).toMatch(/^https:\/\/accounts\.google\.com\//);
       // Single use.
-      expect((await connectGet(req("GET", `${link.pathname}${link.search}`))).status).toBe(401);
-      // Header auth still works for scripted use.
-      expect((await connectGet(req("GET", "/api/google/connect", { headers: OWNER }))).status).toBe(307);
+      expect((await connectGet(req("GET", `${link.pathname}${link.search}`), G)).status).toBe(401);
+      // The browser leg takes a ticket only, never the owner secret header.
+      expect((await connectGet(req("GET", base, { headers: OWNER }), G)).status).toBe(401);
     } finally {
       delete process.env.GOOGLE_CLIENT_ID;
       delete process.env.GOOGLE_CLIENT_SECRET;

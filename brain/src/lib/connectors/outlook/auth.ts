@@ -131,7 +131,7 @@ export class MicrosoftAuth implements OutlookTokenSource {
     return `${LOGIN_ORIGIN}/${encodeURIComponent(this.cfg.tenant)}/oauth2/v2.0/${leg}`;
   }
 
-  /** Consent URL. `state` and the PKCE challenge come from `ConnectionStore.issueState` / `pkcePair`. */
+  /** Consent URL. `state` and the PKCE challenge come from `issueOAuthState` (lib/platform/connect-legs.ts) / `pkcePair`. */
   authorizeUrl(opts: { state: string; codeChallenge: string }): string {
     const u = new URL(this.endpoint("authorize"));
     u.searchParams.set("client_id", this.cfg.clientId);
