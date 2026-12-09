@@ -1,13 +1,14 @@
 import { google } from "googleapis";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
+import { issueOAuthState } from "../../platform/connect-legs";
 import { optional } from "../../env";
 import { createOAuthClient, GOOGLE_SCOPES, type OAuth2Client } from "../../google/auth";
 import type { ConnectResult, OAuthFlow } from "../oauth";
 
 /**
- * Google sign-in for the `google` connector, shared by `/api/google/{connect,callback}` and the
- * generic `/api/connections/google/*` routes (docs/CONNECTORS.md §7, §8 step 3). The redirect URI
+ * Google sign-in for the `google` connector, behind the generic `/api/connections/google/*` routes
+ * (and `/api/google/callback`, the registered redirect URI) (docs/CONNECTORS.md §7, §8 step 3). The redirect URI
  * is unchanged (`GOOGLE_REDIRECT_URI`, default `/api/google/callback`), so no Google Cloud change
  * is needed. PKCE on every flow; the verifier stays server-side with the single-use state.
  */
@@ -17,7 +18,7 @@ type CodeChallengeMethod = NonNullable<NonNullable<Parameters<OAuth2Client["gene
 export const googleOAuth: OAuthFlow = {
   async authUrl(deps: Deps): Promise<string> {
     const pkce = pkcePair();
-    const state = await deps.googleTokens.issueState(pkce.verifier);
+    const state = await issueOAuthState(deps, "google", pkce.verifier);
     return createOAuthClient().generateAuthUrl({
       access_type: "offline",
       prompt: "consent", // force a refresh_token every time
@@ -36,7 +37,7 @@ export const googleOAuth: OAuthFlow = {
     const state = query.get("state");
     if (!code || !state) return { code: "invalid" };
 
-    const codeVerifier = await deps.googleTokens.consumeState(state);
+    const codeVerifier = await deps.connections.consumeState("google", state);
     if (!codeVerifier) return { code: "expired" };
 
     try {

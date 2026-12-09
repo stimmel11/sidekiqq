@@ -149,7 +149,7 @@ No Kotlin changes were needed.
   - Enable the Gmail, Calendar, Drive and People APIs.
   - Consent screen scopes: `gmail.readonly`, `gmail.compose`, `calendar.readonly`, `drive.readonly`, `contacts.readonly`, `contacts.other.readonly`, `openid` and `email`.
   - Publish the app out of "Testing", or refresh tokens expire after 7 days.
-  - Connect with `POST /api/google/connect` and open the returned link.
+  - Connect from the dashboard's Connections screen (or `POST /api/connections/google/connect` and open the returned link).
 - [ ] **Upstash:**
   - Create a Redis database (REST).
   - Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or the `KV_REST_API_*` vars from the Vercel integration.

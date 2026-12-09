@@ -8,6 +8,7 @@ import { logout, requireOwnerSession } from "@/lib/dashboard/owner";
 import { disconnect, setCapability, startConnect } from "@/lib/connectors/manage";
 import { HttpError } from "@/lib/http";
 import { issueOwnerPairCode } from "@/lib/pairing";
+import { ownerTenantDeps } from "@/lib/tenancy";
 import type { ConfirmState } from "@/components/ui/ConfirmDialog";
 
 /**
@@ -82,7 +83,8 @@ export async function connectConnectorAction(form: FormData): Promise<void> {
   const id = connectorIdFrom(form);
   let url: string | null = null;
   try {
-    if (id) url = await startConnect(getDeps(), id);
+    // Owner tenant deps, so the OAuth state gets its global `g:oauth` entry (lib/connecting.ts).
+    if (id) url = await startConnect(await ownerTenantDeps(getDeps()), id);
   } catch (err) {
     console.error("[dashboard] connect failed", err);
   }

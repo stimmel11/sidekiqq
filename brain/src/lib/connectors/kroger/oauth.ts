@@ -1,3 +1,4 @@
+import { issueOAuthState } from "../../platform/connect-legs";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
 import type { ConnectResult, OAuthFlow } from "../oauth";
@@ -23,7 +24,7 @@ export const krogerOAuth: OAuthFlow = {
     const auth = deps.krogerAuth();
     if (!auth) throw new KrogerSignInError("Kroger is not configured on this brain (set KROGER_CLIENT_ID and KROGER_CLIENT_SECRET).");
     const pkce = pkcePair();
-    const state = await deps.connections.issueState(KROGER_CONNECTOR_ID, pkce.verifier);
+    const state = await issueOAuthState(deps, KROGER_CONNECTOR_ID, pkce.verifier);
     return auth.authorizeUrl({ state, codeChallenge: pkce.challenge });
   },
 

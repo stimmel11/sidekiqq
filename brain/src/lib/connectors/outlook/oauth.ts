@@ -1,3 +1,4 @@
+import { issueOAuthState } from "../../platform/connect-legs";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
 import { optional } from "../../env";
@@ -27,7 +28,7 @@ export const outlookOAuth: OAuthFlow = {
     const auth = deps.outlookAuth();
     if (!auth) throw new MicrosoftAuthError("Outlook is not configured on this brain (set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET).");
     const pkce = pkcePair();
-    const state = await deps.connections.issueState(OUTLOOK_CONNECTOR_ID, pkce.verifier);
+    const state = await issueOAuthState(deps, OUTLOOK_CONNECTOR_ID, pkce.verifier);
     return auth.authorizeUrl({ state, codeChallenge: pkce.challenge });
   },
 
