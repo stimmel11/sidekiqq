@@ -232,6 +232,38 @@ describe("Web Push across tenants (g:push)", () => {
     expect(deps.webPushFake.sent).toHaveLength(0);
   });
 
+  it("on the legacy scope a failed release keeps the holder's claim, so neither side gets the other's alerts", async () => {
+    const { deps, A, a } = await twoBrowsers();
+    await A.cdeps.webPushSubs.set(a.device.id, sub());
+    const legacy = { ...deps, ...tenantDeps(deps, { id: null, prefix: "legacy" }) };
+    const o = await legacy.repos.devices.create("web");
+    vi.spyOn(WebPushStore.prototype, "clearIfEndpoint").mockRejectedValueOnce(new Error("kv down"));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await legacy.webPushSubs.set(o.device.id, sub());
+    expect(await rawEntry(deps, pushKey(EP))).toEqual({ tenantId: A.record.id, deviceId: a.device.id });
+    await deliverAlert(legacy, alert);
+    expect(deps.webPushFake.sent).toHaveLength(0);
+  });
+
+  it("the owner's own browser and phone still get cron alerts on the legacy scope (no tenant id)", async () => {
+    const test = makeDeps();
+    const deps: TestDeps = { ...test, ...tenantDeps(test, legacyOwnerScope()) };
+    setDeps(deps);
+    await deps.tenants.ensureOwnerTenant();
+    const owner = await ownerTenantDeps(deps);
+    const o = await owner.repos.devices.create("web");
+    await owner.webPushSubs.set(o.device.id, sub());
+    const p = await owner.repos.devices.create("phone");
+    await owner.repos.devices.setFcmToken(p.device.id, "fcm-owner", "phone");
+    expect(await rawEntry(deps, fcmKey("fcm-owner"))).toEqual({ tenantId: owner.tenant.id, deviceId: p.device.id });
+    expect(deps.tenant.id).toBeNull();
+    await deliverAlert(deps, alert);
+    expect(deps.webPushFake.sent.map((s) => s.sub.endpoint)).toEqual([EP]);
+    expect(deps.pushFake.sent.map((s) => s.tokens)).toEqual([["fcm-owner"]]);
+    const phone = (await deps.repos.devices.get(p.device.id))!;
+    expect(await nudgeCommandTarget(deps, phone, "cmd_1")).toBe("sent");
+  });
+
   it("POST /api/devices/register as a customer browser takes the endpoint from another account; DELETE keeps the other claim", async () => {
     const { deps, A, B, a, b } = await twoBrowsers();
     const post = (token: string) => register(req("POST", "/api/devices/register", { token, body: { transport: "webpush", subscription: sub() } }), params({}));
@@ -320,6 +352,20 @@ describe("FCM across tenants (g:fcm)", () => {
 
     await B.cdeps.repos.devices.revoke(b.device.id);
     expect(await deps.kv.get(fcmKey("fcm-3"))).toBeNull();
+  });
+
+  it("a failing claim check skips only that token", async () => {
+    const { deps, A, a } = await twoPhones();
+    const a2 = await A.cdeps.repos.devices.create("watch");
+    await A.cdeps.repos.devices.setFcmToken(a.device.id, "fcm-a", "phone");
+    await A.cdeps.repos.devices.setFcmToken(a2.device.id, "fcm-a2", "watch");
+    const get = deps.kv.get.bind(deps.kv);
+    vi.spyOn(deps.kv, "get").mockImplementation(async (k: string) => {
+      if (k === fcmKey("fcm-a")) throw new Error("kv blip");
+      return get(k);
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await A.cdeps.repos.devices.pushTokens()).toEqual(["fcm-a2"]);
   });
 
   it("POST /api/devices/register (FCM) as a customer phone takes the token from another account", async () => {

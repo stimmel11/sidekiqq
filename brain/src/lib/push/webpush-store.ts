@@ -150,29 +150,36 @@ export class WebPushStore {
   /**
    * Points the global entry for `endpoint` at this device, first taking the endpoint off whichever
    * device held it (any tenant). With no tenant id (legacy owner scope, owner record unreadable) it
-   * can't write a claim, so it releases the holder and deletes the entry: nobody keeps a stale claim.
+   * can't write a claim: it releases the holder and deletes that entry only if the release worked.
    */
   private async claim(deviceId: string, endpoint: string): Promise<void> {
     const scope = this.scope;
     if (!scope) return;
     const entry = await this.index.get(endpoint);
-    if (entry && !isSelf(entry, deviceId, scope.tenantId)) await this.releaseOn(entry, endpoint);
+    const foreign = entry !== null && !isSelf(entry, deviceId, scope.tenantId);
+    const released = foreign ? await this.releaseOn(entry, endpoint) : true;
     if (scope.tenantId) await this.index.put(endpoint, { tenantId: scope.tenantId, deviceId });
-    else if (entry) await this.index.delIfMatches(endpoint, entry);
+    // No tenant id: drop a foreign claim only once its holder no longer has the endpoint; if the
+    // release failed, keep it, so the holder's sends stay refused (this device is refused too
+    // until it registers again with a tenant id).
+    else if (foreign && released) await this.index.delIfMatches(endpoint, entry);
   }
 
   /**
    * Clears `endpoint` from the device the entry names, under that tenant's prefix, only while that
-   * device still holds exactly this endpoint. Best effort: if it fails, `mayDeliver` on that
-   * tenant's next send still refuses the endpoint, because the entry now names someone else.
+   * device still holds exactly this endpoint. Best effort (returns false on failure): `mayDeliver` on that
+   * tenant's next send still refuses the endpoint while the entry names someone else.
    */
-  private async releaseOn(entry: PushTargetEntry, endpoint: string): Promise<void> {
+  private async releaseOn(entry: PushTargetEntry, endpoint: string): Promise<boolean> {
     try {
       const prefix = await this.scope!.prefixOf(entry.tenantId);
-      if (!prefix) return;
+      // Unknown tenant: there is no device left to receive anything.
+      if (!prefix) return true;
       await new WebPushStore(this.kv, prefix, this.keys).clearIfEndpoint(entry.deviceId, endpoint);
+      return true;
     } catch (err) {
       console.warn("[webpush] could not release a subscription from its previous device; delivery checks still refuse it", (err as Error)?.message);
+      return false;
     }
   }
 

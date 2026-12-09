@@ -132,24 +132,28 @@ export class DevicesRepo {
 
   /**
    * Points `g:fcm` for this token at this device, first taking the token off whichever device held
-   * it (any tenant). Without a tenant id it releases the holder and deletes the entry instead.
+   * it (any tenant). Without a tenant id it releases the holder and deletes the entry only if that worked.
    */
   private async claimFcm(id: string, fcmToken: string): Promise<void> {
     if (!this.prefixOf) return;
     const entry = await this.fcm.get(fcmToken);
-    if (entry && !isSelf(entry, id, this.tenantId)) await this.releaseFcm(entry, fcmToken);
+    const foreign = entry !== null && !isSelf(entry, id, this.tenantId);
+    const released = foreign ? await this.releaseFcm(entry, fcmToken) : true;
     if (this.tenantId) await this.fcm.put(fcmToken, { tenantId: this.tenantId, deviceId: id });
-    else if (entry) await this.fcm.delIfMatches(fcmToken, entry);
+    // No tenant id: drop a foreign claim only if its holder really lost the token (see WebPushStore.claim).
+    else if (foreign && released) await this.fcm.delIfMatches(fcmToken, entry);
   }
 
   /** Best effort: if it fails, that tenant's `pushTokens`/`mayPush` still refuse the token. */
-  private async releaseFcm(entry: PushTargetEntry, fcmToken: string): Promise<void> {
+  private async releaseFcm(entry: PushTargetEntry, fcmToken: string): Promise<boolean> {
     try {
       const prefix = await this.prefixOf!(entry.tenantId);
-      if (!prefix) return;
+      if (!prefix) return true;
       await new DevicesRepo(this.kv, prefix, this.clock).dropFcmTokenFrom(entry.deviceId, fcmToken);
+      return true;
     } catch (err) {
       console.warn("[devices] could not release an FCM token from its previous device; delivery checks still refuse it", (err as Error)?.message);
+      return false;
     }
   }
 
@@ -179,7 +183,13 @@ export class DevicesRepo {
     const out: string[] = [];
     for (const d of await this.col.all()) {
       if (d.revoked || !d.fcmToken) continue;
-      if (await this.mayPush(d.id, d.fcmToken)) out.push(d.fcmToken);
+      try {
+        if (await this.mayPush(d.id, d.fcmToken)) out.push(d.fcmToken);
+      } catch (err) {
+        // Fail closed for this token only (alerts carry content); the other devices still get it,
+        // and deliverAlert doesn't throw after Web Push already went out.
+        console.warn(`[devices] could not check the FCM claim for ${d.id}; skipping it for this alert`, (err as Error)?.message);
+      }
     }
     return out;
   }
