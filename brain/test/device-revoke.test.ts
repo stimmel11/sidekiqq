@@ -244,8 +244,17 @@ describe("revoking a browser", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const b = await browser(deps);
     await deps.kv.hdel(`${deps.tenant.prefix}:dashboard:web-sessions`, b.device.id);
-    vi.spyOn(deps.webPushSubs, "clear").mockRejectedValueOnce(new Error("redis down"));
+    const del = deps.kv.del.bind(deps.kv);
+    let failed = false;
+    vi.spyOn(deps.kv, "del").mockImplementation(async (key) => {
+      if (!failed && key.includes(":webpush:dev:")) {
+        failed = true;
+        throw new Error("redis down");
+      }
+      return del(key);
+    });
     expect((await doRevoke(b.device.id)).status).toBe(500);
+    expect((await deps.repos.devices.get(b.device.id))?.revoked).toBe(true);
     expect(await (await doRevoke(b.device.id)).json()).toEqual({ ok: true, sessionEnded: false });
   });
 
