@@ -28,6 +28,7 @@ import { invokeCapability } from "@/lib/connectors/invoke";
 import type { CreateParams, LLM } from "@/lib/assistant/llm";
 import type { PushMessage, PushSender } from "@/lib/push";
 import type { WebPushOptions, WebPushOutcome, WebPushSender } from "@/lib/push/webpush";
+import { AlertSettingsStore } from "@/lib/push/alert-settings";
 import { WebPushStore } from "@/lib/push/webpush-store";
 import type { WebPushSubscription } from "@/lib/models";
 import type { Transcriber } from "@/lib/transcribe";
@@ -354,6 +355,7 @@ export function makeDeps(
     push: () => pushFake,
     webPush: () => webPushFake,
     webPushSubs: new WebPushStore(kv, "t", () => ({ current: key })),
+    alertSettings: new AlertSettingsStore(kv, "t"),
     transcriber: () =>
       opts.transcriber ?? {
         name: "fake",

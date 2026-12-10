@@ -2,6 +2,7 @@ import type { Deps } from "../deps";
 import { AlertKindSchema, ImportanceSchema } from "../models";
 import type { PushMessage } from "./index";
 import type { WebPushOutcome } from "./webpush";
+import { shouldHideAlertContent } from "./alert-settings";
 
 /**
  * Proactive alerts to browsers over Web Push (docs/WEBAPP.md §5), called by `deliverAlert`.
@@ -33,13 +34,25 @@ function clip(s: string, max: number): string {
   return t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`;
 }
 
-export function buildWebPushPayload(msg: PushMessage): WebPushPayload {
+/** What a browser shows when the account has "Alerts hide content" on. */
+export const HIDDEN_ALERT_TITLE = "SideKiqq";
+export const HIDDEN_ALERT_BODY = "You have a new alert. Open SideKiqq to see it.";
+
+/**
+ * With `hideContent`, the payload is the generic title/body plus `kind` (so a tap opens the right
+ * screen) and `importance` (so CRITICAL still stays on screen); no alert text and no ids.
+ */
+export function buildWebPushPayload(msg: PushMessage, opts: { hideContent?: boolean } = {}): WebPushPayload {
   const data = msg.data ?? {};
-  const out: WebPushPayload = { title: clip(msg.title, WEB_PUSH_TITLE_MAX) || "SideKiqq", body: clip(msg.body, WEB_PUSH_BODY_MAX) };
+  const hide = opts.hideContent === true;
+  const out: WebPushPayload = hide
+    ? { title: HIDDEN_ALERT_TITLE, body: HIDDEN_ALERT_BODY }
+    : { title: clip(msg.title, WEB_PUSH_TITLE_MAX) || "SideKiqq", body: clip(msg.body, WEB_PUSH_BODY_MAX) };
   const kind = AlertKindSchema.safeParse(data.kind);
   if (kind.success) out.kind = kind.data;
   const importance = ImportanceSchema.safeParse(data.importance);
   if (importance.success) out.importance = importance.data;
+  if (hide) return out;
   for (const k of ["messageId", "threadId", "commitmentId"] as const) {
     const v = data[k];
     if (typeof v === "string" && ID.test(v)) out[k] = v;
@@ -81,7 +94,9 @@ export async function deliverWebPush(deps: Deps, msg: PushMessage): Promise<WebP
     if (!sender.enabled) return result;
     const devices = (await deps.repos.devices.list()).filter((d) => d.kind === "web" && !d.revoked);
     if (!devices.length) return result;
-    const payload = JSON.stringify(buildWebPushPayload(msg));
+    // Read once per alert, after we know there is someone to send to. Unreadable = hidden.
+    const hideContent = await shouldHideAlertContent(deps.alertSettings);
+    const payload = JSON.stringify(buildWebPushPayload(msg, { hideContent }));
     const opts = { ttlSeconds: WEB_PUSH_TTL_SECONDS, urgency: webPushUrgency(msg) };
     await Promise.all(
       devices.map(async (d) => {
