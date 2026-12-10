@@ -96,13 +96,16 @@ One more FCM data message is **not an alert**: the command nudge `{ "kind": "com
 no `title`/`body`, sent only to the target device of a newly queued command (see Device commands). Clients must check
 `kind` first and never show, relay or log it as an alert.
 Every alert is also written to a 7-day alert log (`lib/push/alerts.ts` → `deliverAlert`), so `GET /api/alerts`
-returns exactly the same title/body/data as the push.
+returns exactly the same title/body/data as the FCM push (and as the Web Push one while "Alerts hide content" is off).
 Web Push (browsers, `web` devices; `lib/push/web-alerts.ts`): every alert also goes to each subscribed `web` device as
 an encrypted VAPID push with the JSON payload `{ title, body, kind?, importance?, messageId?, threadId?, commitmentId? }`
 (no `client`, no draft content, no URLs), TTL 24 h, `Urgency: high` for CRITICAL. The service worker always shows a
 notification (no silent web pushes, so the command nudge never goes to browsers) with no actions; a tap opens a fixed
 dashboard path chosen by `kind`. 404/410 clear the subscription, 429 backs that endpoint off for Retry-After, other
 errors keep it.
+With the account's "Alerts hide content" setting on (`<prefix>:settings:alerts`, set from the Devices screen; an
+unreadable setting counts as on), the Web Push payload is only `{ title: "SideKiqq", body: "You have a new alert. Open
+SideKiqq to see it.", kind?, importance? }`, with no ids. FCM and the alert log are unchanged.
 
 ### Models (TypeScript names; Kotlin mirrors them in /android/shared)
 ```ts

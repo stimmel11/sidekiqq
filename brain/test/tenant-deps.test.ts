@@ -278,12 +278,15 @@ describe("PlatformDeps / TenantDeps", () => {
     expect(t.tenant).toEqual({ id: tenant.id, prefix: tenant.prefix });
     await t.repos.drafts.create({ to: ["a@example.com"], subject: "s", body: "b", reason: "r" } as never);
     await t.repos.state.setTop5({ items: [], updatedAt: "2026-11-21T10:00:00Z" });
+    await t.alertSettings.setHideContent(true);
     const added = kv.keys().filter((k) => !before.has(k));
     expect(added.length).toBeGreaterThan(0);
     for (const k of added) expect(k.startsWith(`${tenant.prefix}:`)).toBe(true);
     // and the owner's legacy deps can't see it
     expect(await buildDeps(kv).repos.drafts.listPending()).toEqual([]);
     expect((await t.repos.drafts.listPending()).length).toBe(1);
+    expect(await t.alertSettings.get()).toEqual({ hideContent: true });
+    expect(await buildDeps(kv).alertSettings.get()).toEqual({ hideContent: false });
   });
 
   it("requires a prefix", () => {
