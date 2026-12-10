@@ -63,7 +63,7 @@ Every device requires explicit confirmation before calling approve:
 - **Failure:** `maxDuration` is 60 s. Meanwhile the Anthropic client allows a 90 s timeout with 2 retries, and the loop can run up to 8 model calls. A multi-tool question can hit Vercel's 504. When that happens, the conversation turn is lost and the Kotlin client, which waits 90 s, gets an HTML error.
 - **Recommendation:** with Fluid compute, raise `maxDuration` to 120–300 s and lower the SDK timeout to 45 s.
 
-**M3. Device tokens cannot be revoked or listed through the API.** Status: **open**.
+**M3. Device tokens cannot be revoked or listed through the API.** Status: **fixed** (2026-12-10, `crew/device-revoke`): owner-only `GET /api/devices` and `POST /api/devices/:id/revoke`.
 - **Where:** `brain/src/lib/repos/devices.ts:80`
 - **Failure:** `revoke()` exists, but no route calls it. A lost watch or phone keeps a permanent token that can approve drafts, and the only remedy is editing Redis by hand.
 - **Recommendation:** add owner-only `GET /api/devices` and `POST /api/devices/:id/revoke`.

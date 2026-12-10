@@ -18,7 +18,7 @@ import type { SessionInfo } from "./session";
  *   device and uses the winner's, so one browser never ends up with two devices.
  * - Sign-out (`endWebSession`) revokes the device, clears its push subscription and marks the
  *   nonce ended, so the old cookie can't mint a new device on the API routes. Revoking the device
- *   any other way has the same effect on the API routes (401 for that browser until it signs in again).
+ *   through `POST /api/devices/:id/revoke` ends the session the same way (`endDeviceSession`).
  * - Each mint also sweeps devices whose session expired, and (once, while its stored token
  *   exists) retires the old shared "Owner web dashboard" device (kind `web`, or legacy kind `phone`).
  * - The owner pages, server actions and owner routes refuse an ended session too (`isSessionEnded`).
@@ -57,7 +57,7 @@ function indexKey(deps: Deps) {
 function aad(h: string) {
   return `web-session-device:${h}`;
 }
-function ttlSeconds(session: SessionInfo, now: Date) {
+function ttlSeconds(session: Pick<SessionInfo, "expiresAt">, now: Date) {
   // A minute past expiry so the entry never vanishes while the cookie is still accepted.
   return Math.max(60, Math.ceil((session.expiresAt.getTime() - now.getTime()) / 1000) + 60);
 }
@@ -256,6 +256,30 @@ export async function endWebSession(deps: Deps, session: SessionInfo, opts: { ke
   }
   await revokeBrowser(deps, h);
   await deps.kv.del(mapKey(deps, h));
+}
+
+/**
+ * The owner revoked this `web` device (a lost browser): end the dashboard session behind it, as
+ * sign-out on that browser would, so its cookie stops working on pages and server actions too and
+ * not only on the API routes. False when the index doesn't name a session for the device.
+ */
+export async function endDeviceSession(deps: Deps, deviceId: string, opts: { now?: Date } = {}): Promise<boolean> {
+  const now = opts.now ?? new Date();
+  const raw = await deps.kv.hget(indexKey(deps), deviceId);
+  if (!raw) return false;
+  let entry: IndexEntry;
+  try {
+    entry = JSON.parse(raw) as IndexEntry;
+  } catch {
+    return false;
+  }
+  const exp = Date.parse(entry?.exp);
+  if (typeof entry?.h !== "string" || Number.isNaN(exp)) return false;
+  await deps.kv.set(endedKey(deps, entry.h), "1", { exSeconds: ttlSeconds({ expiresAt: new Date(exp) }, now) });
+  // Also drops the index entry, last, so a call that failed before this point can be repeated.
+  await revokeBrowser(deps, entry.h);
+  await deps.kv.del(mapKey(deps, entry.h));
+  return true;
 }
 
 /** True when this browser signed out; fails closed (true) if the store errors. */
