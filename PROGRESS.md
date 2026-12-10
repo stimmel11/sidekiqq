@@ -7,7 +7,7 @@ This file is the build crew's memory. Every session (human or bot) reads it firs
 | Module | Status | Notes |
 |---|---|---|
 | Architecture & API contract | Done | `ARCHITECTURE.md` (binding). Pairing/connect/push shapes added by QA. |
-| Brain backend (`/brain`) | Done, tested | Typecheck clean, 1313 tests passing, `next build` passes. Connector framework slices 1–4 (encrypted `ConnectionStore`; Drafts with `kind` and code-built `readback`; `/api/connections` + dashboard Connections screen), task layer slices 1 (`/api/commands`), 2b (`call_on_phone`) and 4a (FCM command nudge), Google Contacts (`contacts.lookup` + `lookup_contact` tool), Zoom `video.create_room` (connect flow pending) and the connector request log in place. Not yet deployed. Includes `GET /api/alerts` and `POST /api/speak` for Reachy. |
+| Brain backend (`/brain`) | Done, tested | Typecheck clean, 1317 tests passing, `next build` passes. Connector framework slices 1–4 (encrypted `ConnectionStore`; Drafts with `kind` and code-built `readback`; `/api/connections` + dashboard Connections screen), task layer slices 1 (`/api/commands`), 2b (`call_on_phone`) and 4a (FCM command nudge), Google Contacts (`contacts.lookup` + `lookup_contact` tool), Zoom `video.create_room` (connect flow pending) and the connector request log in place. Not yet deployed. Includes `GET /api/alerts` and `POST /api/speak` for Reachy. |
 | Phone companion + Galaxy Glasses (`/android/phone`) | Written, statically fixed | Never compiled. Cloud sandbox can't reach Google Maven. Glasses XR is optional (`-Psidekiqq.xr=false`). |
 | Galaxy Watch (`/android/watch`) | Written, statically fixed | Never compiled (same reason). |
 | Shared Kotlin client (`/android/shared`) | Written | 42 pure-JVM tests passing. |
@@ -79,7 +79,7 @@ This file is the build crew's memory. Every session (human or bot) reads it firs
 - 2026-12-04: Web app slice 3b-ii-b-i (`crew/push-sub-change`): service worker `pushsubscriptionchange` re-registers a rotated Web Push subscription (`replaces` on `POST /api/devices/register`, 409 `not_subscribed` unless this browser already had alerts on). 1245 brain tests.
 - 2026-12-05: Accounts slice A2-iii (`crew/oauth-legs`): global `g:ticket`/`g:oauth` connect legs name their tenant + connector; legacy owner nonces still work; `/api/google/connect` alias removed. 1280 brain tests after merging #61.
 - 2026-12-06: Web app slice 3b-ii-b-ii (`crew/alerts-hide-content`): "Alerts hide content" account setting; browser notifications then show only "You have a new alert" (fails closed), switch on the Devices screen. FCM unchanged. 1280 brain tests after merging #61.
-- 2026-12-10: Web app slice 3b-ii-b-iii (`crew/device-revoke`): owner-only `GET /api/devices` + `POST /api/devices/:id/revoke` (token, alerts, Web Push subscription and, for a browser, its dashboard sign-in). Slice 3 done; QA M3 closed. 1313 brain tests.
+- 2026-12-10: Web app slice 3b-ii-b-iii (`crew/device-revoke`): owner-only `GET /api/devices` + `POST /api/devices/:id/revoke` (token, alerts, Web Push subscription and, for a browser, its dashboard sign-in). Slice 3 done; QA M3 closed. 1317 brain tests.
 
 ## Backlog (top = next)
 
@@ -228,7 +228,7 @@ Same brain and API contract; Apple devices are thin clients like the Android one
 - [ ] Phone: adopt `design/dist/kotlin/SideKiqqTheme.kt` (move into `android/shared` or a new `android/shared-ui` module, wire fonts, wrap the root in `SideKiqqTheme`). See `design/README.md`.
 - [ ] Watch: adopt the Compose theme via Wear `MaterialTheme` (always dark). See `design/README.md`.
 - [x] Brain: `@upstash/redis` with `automaticDeserialization: false` returns HGETALL as a flat `[field, value, ...]` array, not an object, so `Collection.all()` sees numeric keys and logs "unparseable row" for every field name. Reads only work by accident. Fix in `lib/kv.ts` (convert pairs to an object) with a test against the real client's shape.
-- [ ] Dashboard: revoke a device from the Devices screen once `POST /api/devices/:id/revoke` lands.
+- [ ] Dashboard: revoke a device from the Devices screen (the API landed in `crew/device-revoke`: `revokeDevice` in `lib/devices.ts`). Show a warning when `sessionEnded` is false.
 - [ ] Dashboard: cache the generated brief (each Today visit calls Claude once; Top 5 is already cached for 1 h).
 - [ ] Dashboard: server-side session revocation (logout currently clears the cookie; rotating SESSION_SECRET signs out everywhere).
 - [x] Dashboard: the dashboard approves as a paired device of kind `phone` named "Owner web dashboard" (timeline says "approved on phone"). Consider adding a `web` device kind to the contract. (Done 2026-11-14 in web app slice 2a: now kind `web`, "approved on web".)

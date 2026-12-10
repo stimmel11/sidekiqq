@@ -143,6 +143,8 @@ Rules that keep the legacy prefix safe:
   repo or key names under `sk:`; a test scans the repo key builders for that.
 - Account deletion (§3.6) refuses any prefix that is not exactly `${REDIS_PREFIX}:t:<tenantId>`. Deleting by
   `SCAN sk:*` would wipe every customer, so the owner tenant must be moved first.
+- Before that move: the ended-session check on pages and owner routes (`sessionNotEnded(getDeps, …)`) reads the legacy
+  prefix, while device revoke writes under the owner tenant's. Same prefix today; resolve the owner tenant there first.
 - Optional step 2 (a script, not a route): copy `sk:<name>` keys for the known names into
   `sk:t:<ownerTenantId>:<name>`, verify counts and hashes, flip the tenant record's `prefix`,
   keep the old keys 7 days, then delete them. Dry-run by default.
@@ -349,8 +351,8 @@ raw header) and claims the entry with SET NX; a concurrent loser revokes its own
 two. Sign-out (`logout` → `endWebSession`) revokes that browser's device, clears its Web Push subscription and marks
 the nonce ended (`…:dashboard:session-ended:<hash>`, until the cookie would expire). An ended cookie is 401 on every
 `withPrincipal` route (instead of minting a new device), on `/api/connections*` (`requireOwnerOrSession`) and in every
-dashboard page and server action (`requireOwnerSession`; fails closed if the store errors). Revoking the device any
-other way makes that cookie 401 on the `withPrincipal` routes. A sign-out that lands while a first request is minting
+dashboard page and server action (`requireOwnerSession`; fails closed if the store errors). Since 3b-ii-b-iii,
+`POST /api/devices/:id/revoke` ends the session the same way. A sign-out that lands while a first request is minting
 revokes the new device too. Each mint sweeps devices whose session expired (index hash `…:dashboard:web-sessions`) and,
 once (while the old stored token still exists), retires the old shared "Owner web dashboard" device (kind `web` or
 legacy `phone`), so a device paired later under that name is never touched. Hand-offs to `web` go to the browser seen
@@ -483,14 +485,18 @@ be read the card shows a "Keep content hidden" button instead of a switch. The a
 Today keep the full text (they are behind sign-in). Known gaps: FCM to the native apps is not covered yet (the phone
 builds its own notification from the data); hidden alerts carry no ids, so the worker sets no `tag` and each one stacks
 as its own notification; alerts already queued at a push service (TTL 24 h) before the switch was turned on still show
-their text. **Remaining (3b-ii-b):** clearing on device revoke once the revoke route exists.
+their text.
 
 **Status (slice 3b-ii-b-iii, 2026-12-10, `crew/device-revoke`):** clearing on device revoke, which finishes slice 3.
 `POST /api/devices/:id/revoke` (owner secret only; `lib/devices.ts`) revokes the device, deletes its Web Push
 subscription and endpoint index and, for a `web` device, ends the dashboard session behind it (`endDeviceSession` in
 `lib/dashboard/web-device.ts`, using the `…:dashboard:web-sessions` index): the lost browser's cookie is refused on
 pages, server actions and API routes, exactly as after sign-out. `GET /api/devices` lists live devices with an `alerts`
-yes/no. Known gap: the notifications a push service already queued (TTL 24 h) before the revoke can still show. The
+yes/no. `sessionEnded: false` in the reply means no
+session was on record for that browser; the index entry is now written before the browser can use its device, so that
+should not happen. Revocation is also kept outside the device record (`<prefix>:devices:revoked`), so a late "last seen"
+or push-registration write can't undo it. Known gaps: alerts that a push service or FCM already queued before the
+revoke can still show; pairing codes minted from the lost browser stay valid until they expire. The
 Devices screen has no Revoke button yet (its own backlog item).
 
 ---

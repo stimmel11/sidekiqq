@@ -39,17 +39,10 @@ export async function revokeDevice(deps: Deps, id: string): Promise<RevokeDevice
   if (!device) throw new HttpError(404, "no such device", "not_found");
 
   // The session first: if anything after this fails, the browser is already signed out.
-  const sessionEnded = device.kind === "web" ? await endDeviceSession(deps, id) : undefined;
+  const sessionEnded = device.kind === "web" ? await endDeviceSession(deps, device) : undefined;
   await deps.repos.devices.revoke(id);
   await deps.webPushSubs.clear(id);
-
-  // The record has no compare-and-set: a request from this device that was already in flight
-  // ("last seen", a push registration) can write back the copy it read before the revoke. Its token
-  // is dead either way, but a live-looking record would keep receiving alerts. Look again and redo it.
-  if ((await deps.repos.devices.get(id))?.revoked === false) await deps.repos.devices.revoke(id);
-
-  // Already revoked and no session on record: nothing was left to end, so there is nothing to warn about.
-  if (sessionEnded === undefined || (!sessionEnded && device.revoked)) return { ok: true };
+  if (sessionEnded === undefined) return { ok: true };
   if (!sessionEnded) console.warn(`[devices] revoked browser ${id}, but its dashboard session was not on record`);
   return { ok: true, sessionEnded };
 }

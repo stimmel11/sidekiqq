@@ -1,7 +1,7 @@
 import { decrypt, encrypt, encryptionKeyFromEnv, sha256 } from "../crypto";
 import type { Deps } from "../deps";
 import type { DeviceRecord } from "../models";
-import type { SessionInfo } from "./session";
+import { SESSION_TTL_SECONDS, type SessionInfo } from "./session";
 
 /**
  * One `web` device per signed-in browser (docs/WEBAPP.md §4.2, slice 2c-iii).
@@ -50,6 +50,20 @@ function mapKey(deps: Deps, h: string) {
 }
 function endedKey(deps: Deps, h: string) {
   return `${deps.tenant.prefix}:dashboard:session-ended:${h}`;
+}
+/** Set when the session behind a device was ended by revoking that device, for as long as the cookie lasts. */
+function deviceEndedKey(deps: Deps, deviceId: string) {
+  return `${deps.tenant.prefix}:dashboard:device-session-ended:${deviceId}`;
+}
+/** The index entry, or null when missing or unusable. */
+function parseIndexEntry(raw: string | null): IndexEntry | null {
+  if (!raw) return null;
+  try {
+    const e = JSON.parse(raw) as IndexEntry | null;
+    return typeof e?.h === "string" && !Number.isNaN(Date.parse(e.exp)) ? e : null;
+  } catch {
+    return null;
+  }
 }
 function indexKey(deps: Deps) {
   return `${deps.tenant.prefix}:dashboard:web-sessions`;
@@ -194,6 +208,9 @@ export async function sessionWebDevice(
 
   const { device, token } = await deps.repos.devices.create("web", browserLabel(userAgent));
   const ex = ttlSeconds(session, now);
+  // Indexed before the map names it: a device in use must always be traceable to its session, or
+  // revoking it couldn't sign the browser out (endDeviceSession).
+  await deps.kv.hset(indexKey(deps), device.id, JSON.stringify({ exp: session.expiresAt.toISOString(), h } satisfies IndexEntry));
   const sealed = encrypt(JSON.stringify({ id: device.id, t: token }), key, aad(h));
   const claimed = existing.state === "none" ? await deps.kv.set(mapKey(deps, h), sealed, { nx: true, exSeconds: ex }) : false;
   if (!claimed) {
@@ -201,13 +218,13 @@ export async function sessionWebDevice(
     if (winner.state === "ok" || winner.state === "revoked") {
       // Another request from this browser got there first (or signed it out meanwhile): drop ours.
       await revokeWebDevice(deps, device.id);
+      await deps.kv.hdel(indexKey(deps), device.id);
       if (winner.state === "revoked") throw new SessionEndedError();
       return winner.device;
     }
     // The stored entry is unreadable (key rotated or corrupt): replace it.
     await deps.kv.set(mapKey(deps, h), sealed, { exSeconds: ex });
   }
-  await deps.kv.hset(indexKey(deps), device.id, JSON.stringify({ exp: session.expiresAt.toISOString(), h } satisfies IndexEntry));
   // Signed out while we were minting: don't leave a live device behind.
   if (await deps.kv.get(endedKey(deps, h))) {
     await revokeBrowser(deps, h);
@@ -261,22 +278,21 @@ export async function endWebSession(deps: Deps, session: SessionInfo, opts: { ke
 /**
  * The owner revoked this `web` device (a lost browser): end the dashboard session behind it, as
  * sign-out on that browser would, so its cookie stops working on pages and server actions too and
- * not only on the API routes. False when the index doesn't name a session for the device.
+ * not only on the API routes. True when that session is known to be over (ended now, ended earlier,
+ * or expired); false when the index doesn't say which session the device belongs to.
  */
-export async function endDeviceSession(deps: Deps, deviceId: string, opts: { now?: Date } = {}): Promise<boolean> {
-  const now = opts.now ?? new Date();
-  const raw = await deps.kv.hget(indexKey(deps), deviceId);
-  if (!raw) return false;
-  let entry: IndexEntry;
-  try {
-    entry = JSON.parse(raw) as IndexEntry;
-  } catch {
-    return false;
+export async function endDeviceSession(deps: Deps, device: Pick<DeviceRecord, "id" | "createdAt">, opts: { now?: Date } = {}): Promise<boolean> {
+  const now = opts.now ?? deps.clock();
+  const entry = parseIndexEntry(await deps.kv.hget(indexKey(deps), device.id));
+  if (!entry) {
+    if ((await deps.kv.get(deviceEndedKey(deps, device.id))) !== null) return true;
+    // A device is minted after its sign-in, so past a full session lifetime the cookie has expired.
+    return Date.parse(device.createdAt) + SESSION_TTL_SECONDS * 1000 < now.getTime();
   }
-  const exp = Date.parse(entry?.exp);
-  if (typeof entry?.h !== "string" || Number.isNaN(exp)) return false;
-  await deps.kv.set(endedKey(deps, entry.h), "1", { exSeconds: ttlSeconds({ expiresAt: new Date(exp) }, now) });
-  // Also drops the index entry, last, so a call that failed before this point can be repeated.
+  const ex = ttlSeconds({ expiresAt: new Date(entry.exp) }, now);
+  await deps.kv.set(endedKey(deps, entry.h), "1", { exSeconds: ex });
+  // Before the index entry goes (revokeBrowser), so a repeated call still knows the session is over.
+  await deps.kv.set(deviceEndedKey(deps, device.id), "1", { exSeconds: ex });
   await revokeBrowser(deps, entry.h);
   await deps.kv.del(mapKey(deps, entry.h));
   return true;

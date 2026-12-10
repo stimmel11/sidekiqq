@@ -141,19 +141,41 @@ describe("revoking a paired device", () => {
     expect(await again.json()).toEqual({ ok: true });
   });
 
-  it("redoes the revoke when an in-flight request wrote the old record back", async () => {
+  it("stays revoked when a slow request writes its old copy back after the revoke returned", async () => {
     const deps = setup();
     const { device, token } = await pairDevice(deps, "phone");
-    const clear = deps.webPushSubs.clear.bind(deps.webPushSubs);
-    vi.spyOn(deps.webPushSubs, "clear").mockImplementationOnce(async (id) => {
-      await clear(id);
-      // What a racing touch() / setFcmToken() does: put the copy it read before the revoke.
-      await deps.kv.hset(`${deps.tenant.prefix}:devices`, device.id, JSON.stringify({ ...device, fcmToken: "fcm-back" }));
+    await deps.repos.devices.setFcmToken(device.id, "fcm-lost", "a");
+    // Hold the un-awaited "last seen" write of a request that read the record before the revoke.
+    const hset = deps.kv.hset.bind(deps.kv);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const atWrite = new Promise<void>((r) => (reached = r));
+    vi.spyOn(deps.kv, "hset").mockImplementationOnce(async (...args) => {
+      reached();
+      await held;
+      return hset(...args);
     });
-    await revokeDevice(deps, device.id);
+    const touch = deps.repos.devices.touch(device.id);
+    await atWrite;
+    expect((await doRevoke(device.id)).status).toBe(200);
+    release();
+    await touch;
+    expect(JSON.parse((await deps.kv.hget(`${deps.tenant.prefix}:devices`, device.id))!).revoked).toBe(false); // the stale copy did land
+
     expect((await deps.repos.devices.get(device.id))?.revoked).toBe(true);
     expect(await deps.repos.devices.pushTokens()).toEqual([]);
     expect(await deps.repos.devices.findByToken(token)).toBeNull();
+    expect(await (await doList()).json()).toEqual({ items: [] });
+  });
+
+  it("revokes a device paired before the global token index existed", async () => {
+    const deps = setup();
+    const { device, token } = await pairDevice(deps, "phone"); // legacy scope: per-prefix index only
+    expect(await deps.kv.get(globalKey("devtok", sha256(token)))).toBeNull();
+    await doRevoke(device.id);
+    expect((await commitments(req("GET", "/api/commitments", { token }), params({}))).status).toBe(401);
+    expect(await deps.kv.get(globalKey("devtok", sha256(token)))).toBeNull(); // no backfill either
   });
 });
 
@@ -187,7 +209,7 @@ describe("revoking a browser", () => {
     expect((await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: kept.cookie } }), deps)).device.id).toBe(kept.device.id);
     // Nothing was minted for the lost browser, and repeating the call changes nothing.
     expect((await deps.repos.devices.list()).filter((d) => !d.revoked).map((d) => d.id)).toEqual([kept.device.id]);
-    expect(await (await doRevoke(lost.device.id)).json()).toEqual({ ok: true });
+    expect(await (await doRevoke(lost.device.id)).json()).toEqual({ ok: true, sessionEnded: true });
   });
 
   it("the cookie can't approve a draft any more, even with the right fingerprint", async () => {
@@ -211,7 +233,49 @@ describe("revoking a browser", () => {
       else await deps.kv.hset(index, b.device.id, bad);
       expect(await (await doRevoke(b.device.id)).json(), String(bad)).toEqual({ ok: true, sessionEnded: false });
       expect((await deps.repos.devices.get(b.device.id))?.revoked).toBe(true);
+      // Repeating the call must not turn the warning into a plain ok.
+      expect(await (await doRevoke(b.device.id)).json(), String(bad)).toEqual({ ok: true, sessionEnded: false });
     }
+  });
+
+  it("still warns when the first call failed after revoking the record", async () => {
+    const deps = setup();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const b = await browser(deps);
+    await deps.kv.hdel(`${deps.tenant.prefix}:dashboard:web-sessions`, b.device.id);
+    vi.spyOn(deps.webPushSubs, "clear").mockRejectedValueOnce(new Error("redis down"));
+    expect((await doRevoke(b.device.id)).status).toBe(500);
+    expect(await (await doRevoke(b.device.id)).json()).toEqual({ ok: true, sessionEnded: false });
+  });
+
+  it("with no session on record, a device older than any sign-in can be has no live session", async () => {
+    const deps = setup();
+    const { device } = await pairDevice(deps, "web");
+    const created = Date.parse(device.createdAt);
+    expect(await endDeviceSession(deps, device, { now: new Date(created + 6 * 86400_000) })).toBe(false);
+    expect(await endDeviceSession(deps, device, { now: new Date(created + 8 * 86400_000) })).toBe(true);
+  });
+
+  it("a browser in use is always on record: a failed index write at first use leaves no usable device behind", async () => {
+    const deps = setup();
+    const index = `${deps.tenant.prefix}:dashboard:web-sessions`;
+    const hset = deps.kv.hset.bind(deps.kv);
+    let failed = false;
+    vi.spyOn(deps.kv, "hset").mockImplementation(async (key, field, value) => {
+      if (key === index && !failed) {
+        failed = true;
+        throw new Error("redis down");
+      }
+      return hset(key, field, value);
+    });
+    const cookie = `${SESSION_COOKIE}=${(await signSession(SESSION_SECRET)).value}`;
+    const call = () => authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie } }), deps);
+    await expect(call()).rejects.toThrow("redis down");
+    const { device } = await call();
+    expect(await deps.kv.hget(index, device.id)).not.toBeNull();
+    expect(await (await doRevoke(device.id)).json()).toEqual({ ok: true, sessionEnded: true });
+    await expect(requireOwnerOrSession(req("GET", "/api/connections", { headers: { cookie } }))).rejects.toMatchObject({ status: 401 });
   });
 
   it("the ended marker outlives the cookie, and a call that failed half-way can be repeated", async () => {
@@ -220,7 +284,7 @@ describe("revoking a browser", () => {
     const set = vi.spyOn(deps.kv, "set");
     const realRevoke = deps.repos.devices.revoke.bind(deps.repos.devices);
     vi.spyOn(deps.repos.devices, "revoke").mockRejectedValueOnce(new Error("redis down")).mockImplementation(realRevoke);
-    await expect(endDeviceSession(deps, b.device.id)).rejects.toThrow("redis down");
+    await expect(endDeviceSession(deps, b.device)).rejects.toThrow("redis down");
     expect(await isSessionEnded(deps, b.session)).toBe(true); // already signed out
     const ended = set.mock.calls.find(([k]) => k.includes(":session-ended:"))!;
     expect(ended[2]!.exSeconds! * 1000).toBeGreaterThanOrEqual(b.session.expiresAt.getTime() - Date.now());

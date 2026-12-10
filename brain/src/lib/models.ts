@@ -530,8 +530,8 @@ export const DeviceSummarySchema = z.object({
 export type DeviceSummary = z.infer<typeof DeviceSummarySchema>;
 
 /**
- * `POST /api/devices/:id/revoke` (owner only). `sessionEnded` is there only for a `web` device:
- * false means the browser's dashboard sign-in couldn't be found, so its cookie may still open the
+ * `POST /api/devices/:id/revoke` (owner only). `sessionEnded` is there for every `web` device and
+ * no other kind: false means the browser's dashboard sign-in couldn't be found, so its cookie may still open the
  * dashboard until it expires (rotate SESSION_SECRET to sign out every browser).
  */
 export const RevokeDeviceResponseSchema = z.object({ ok: z.literal(true), sessionEnded: z.boolean().optional() });

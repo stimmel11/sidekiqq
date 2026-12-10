@@ -84,7 +84,7 @@ apple/
 
 1. On the dashboard, open **Devices** and generate a 6-digit code (`POST /api/devices/pair-code`).
 2. On the iPhone, enter the brain address and the code. The app calls `POST /api/devices/pair` with `{ code, device: "phone", name: "iPhone" }` and stores `{ baseURL, token, deviceId, device }` in the Keychain.
-3. To unpair, go to Settings and choose **Unpair**. This clears the Keychain item; revoke the old token on the dashboard once revocation exists (backlog).
+3. To unpair, go to Settings and choose **Unpair**. This clears the Keychain item; revoke the old token with `POST /api/devices/:id/revoke` (owner secret; the dashboard button is in the backlog).
 
 **Device kind:** today's brain accepts only `watch | glasses | medallion | phone | reachy`, so the iPhone pairs as **`phone`** and works with the current brain unchanged. In code this is `DeviceKind.thisIPhone`; switch it to `"iphone"` when the brain item below lands. The medallion relay uses `device: "medallion"` for `/api/ask`, as on Android.
 
