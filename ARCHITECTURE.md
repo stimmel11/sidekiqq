@@ -113,7 +113,7 @@ type Importance = "CRITICAL"|"HIGH"|"MEDIUM"|"LOW"|"FYI";
 type Confidence = "CONFIRMED"|"LIKELY"|"INFERRED"|"UNKNOWN";
 interface Commitment { id; who: string; what: string; madeAt: string; dueAt?: string;
   dueInferred: boolean; status: "open"|"done"|"overdue"; client?: string; project?: string;
-  source: { kind: "email"|"meeting"|"voice"; ref?: string }; confidence: Confidence; }
+  source: { kind: "email"|"meeting"|"voice" /* clients keep unknown kinds as sent and show the item (normalize to "other" for display); "message"/"voicemail" are reserved for channels and not emitted until tolerant apps ship (docs/CHANNELS.md §2) */; ref?: string }; confidence: Confidence; }
 interface FollowUp { id; person: string; client?: string; reason: string; daysQuiet?: number;
   importance: Importance; suggestedMessage?: string; draftId?: string; }
 interface TopItem { id; title: string; why: string; importance: Importance; dueAt?: string; }

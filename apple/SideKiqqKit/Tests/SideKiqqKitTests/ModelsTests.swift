@@ -65,6 +65,27 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(r.items[1].importance, .medium)
     }
 
+    func testCommitmentsWithUnknownSourceKindStillDecode() throws {
+        // A newer brain may emit source kinds this build doesn't know (docs/CHANNELS.md §2).
+        let json = #"""
+        {"items":[
+          {"id":"1","who":"Dana","what":"Send deposit","madeAt":"2026-12-10T15:00:00Z","dueInferred":false,
+           "status":"open","source":{"kind":"message","ref":"msg_1"},"confidence":"CONFIRMED"},
+          {"id":"2","who":"Lee","what":"Call back","madeAt":"2026-12-10T16:00:00Z","dueInferred":true,
+           "status":"open","source":{"kind":"carrier_pigeon"},"confidence":"INFERRED"}
+        ]}
+        """#
+        let r = try decode(ItemsResponse<Commitment>.self, json)
+        XCTAssertEqual(r.items.count, 2)
+        XCTAssertEqual(r.items[0].source.kind, .message)
+        XCTAssertEqual(r.items[0].source.kind.normalized, .message)
+        XCTAssertEqual(r.items[1].source.kind.rawValue, "carrier_pigeon")
+        XCTAssertEqual(r.items[1].source.kind.normalized, .other)
+        XCTAssertEqual(SourceKind.email.normalized, .email)
+        let back = try SideKiqqJSON.decoder().decode(Commitment.self, from: SideKiqqJSON.encoder().encode(r.items[1]))
+        XCTAssertEqual(back.source.kind.rawValue, "carrier_pigeon")
+    }
+
     func testCommitmentsAndInferredFlag() throws {
         let r = try decode(ItemsResponse<Commitment>.self, Fixtures.commitments)
         let c1 = r.items[0], c2 = r.items[1]

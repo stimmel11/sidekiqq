@@ -42,16 +42,33 @@ enum class CommitmentStatus(val wire: String) {
     @SerialName("all") ALL("all"),
 }
 
-@Serializable
-enum class SourceKind {
-    @SerialName("email") EMAIL,
-    @SerialName("meeting") MEETING,
-    @SerialName("voice") VOICE,
+/**
+ * Values of [CommitmentSource.kind]. A plain string on the wire (like [AlertKind] and
+ * [Draft.kind]), so a newer brain can add kinds without breaking `GET /api/commitments` decoding
+ * on older apps (docs/CHANNELS.md §2). Treat unknown kinds like [OTHER]: show the item, label the
+ * source generically.
+ */
+object SourceKind {
+    const val EMAIL = "email"
+    const val MEETING = "meeting"
+    const val VOICE = "voice"
+    /** Reserved for channel messages (SMS, Messenger, ...). The brain does not emit it yet. */
+    const val MESSAGE = "message"
+    /** Reserved for voicemail transcripts. The brain does not emit it yet. */
+    const val VOICEMAIL = "voicemail"
+    /** Not a wire value: what [normalize] returns for a kind this build doesn't know. */
+    const val OTHER = "other"
+
+    private val KNOWN = setOf(EMAIL, MEETING, VOICE, MESSAGE, VOICEMAIL)
+
+    /** The kind if this build knows it, else [OTHER]. Use this before branching on a kind. */
+    fun normalize(kind: String): String = if (kind in KNOWN) kind else OTHER
 }
 
 @Serializable
 data class CommitmentSource(
-    val kind: SourceKind,
+    /** One of [SourceKind]; unknown values from a newer brain are kept as sent. */
+    val kind: String,
     val ref: String? = null,
 )
 

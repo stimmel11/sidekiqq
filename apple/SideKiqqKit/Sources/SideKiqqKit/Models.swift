@@ -10,7 +10,7 @@ import Foundation
  * use `SideKiqqDate.parse(_:)` or the `...Date` helpers to get a `Date`.
  *
  * Closed sets in the brain's zod schemas (importance, confidence, status) are Swift enums.
- * Sets that are expected to grow (device kinds, action types, alert kinds) are open string
+ * Sets that are expected to grow (device kinds, action types, alert kinds, source kinds) are open string
  * wrappers so a newer brain never breaks an older app.
  */
 
@@ -63,10 +63,6 @@ public enum CommitmentStatus: String, Codable, CaseIterable, Sendable {
 /** `GET /api/commitments?status=` filter. `all` never appears in a payload. */
 public enum CommitmentFilter: String, CaseIterable, Sendable {
     case open, overdue, all
-}
-
-public enum SourceKind: String, Codable, CaseIterable, Sendable {
-    case email, meeting, voice
 }
 
 public enum BriefKind: String, Codable, CaseIterable, Sendable {
@@ -140,6 +136,39 @@ public struct AlertKind: RawRepresentable, Codable, Hashable, Sendable, Expressi
     public static let commitmentOverdue: AlertKind = "commitment_overdue"
     /// A connected account (e.g. Google) stopped working; the owner reconnects it from the dashboard.
     public static let connectionNeedsReauth: AlertKind = "connection_needs_reauth"
+}
+
+/**
+ * `Commitment.source.kind`. A plain string on the wire (like `AlertKind`), so a newer brain can add
+ * kinds without breaking `GET /api/commitments` decoding on older apps (docs/CHANNELS.md §2).
+ * Treat unknown kinds like `.other`: show the item, label the source generically.
+ */
+public struct SourceKind: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { self.rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    public static let email: SourceKind = "email"
+    public static let meeting: SourceKind = "meeting"
+    public static let voice: SourceKind = "voice"
+    /// Reserved for channel messages (SMS, Messenger, ...). The brain does not emit it yet.
+    public static let message: SourceKind = "message"
+    /// Reserved for voicemail transcripts. The brain does not emit it yet.
+    public static let voicemail: SourceKind = "voicemail"
+    /// Not a wire value: what `normalized` returns for a kind this build doesn't know.
+    public static let other: SourceKind = "other"
+
+    /// The kinds this build knows (wire values only; `.other` is not one).
+    public static let known: [SourceKind] = [.email, .meeting, .voice, .message, .voicemail]
+
+    /// `self` if this build knows the kind, else `.other`. Use this before switching on a kind.
+    public var normalized: SourceKind { Self.known.contains(self) ? self : .other }
 }
 
 // MARK: - Contract models
