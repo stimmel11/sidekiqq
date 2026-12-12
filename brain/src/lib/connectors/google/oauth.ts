@@ -2,7 +2,7 @@ import { google } from "googleapis";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
 import { issueOAuthState } from "../../platform/connect-legs";
-import { optional } from "../../env";
+import { accountAllowlist, isAllowedAccount } from "../allowed-account";
 import { createOAuthClient, GOOGLE_SCOPES, type OAuth2Client } from "../../google/auth";
 import type { ConnectResult, OAuthFlow } from "../oauth";
 
@@ -41,6 +41,10 @@ export const googleOAuth: OAuthFlow = {
     if (!codeVerifier) return { code: "expired" };
 
     try {
+      // Owner tenant only (A3-i): customers connect their own mailbox. Unsure who this is → refuse
+      // before talking to Google, without naming the owner's address.
+      const guard = await accountAllowlist(deps, "GOOGLE_ALLOWED_EMAIL");
+      if (guard.kind === "unsure") return { code: "failed" };
       const client = createOAuthClient();
       const { tokens } = await client.getToken({ code, codeVerifier });
       let refreshToken = tokens.refresh_token ?? undefined;
@@ -50,9 +54,8 @@ export const googleOAuth: OAuthFlow = {
       const profile = await google.gmail({ version: "v1", auth: client }).users.getProfile({ userId: "me" });
       const email = profile.data.emailAddress ?? undefined;
 
-      const allowed = optional("GOOGLE_ALLOWED_EMAIL");
-      if (allowed && email?.toLowerCase() !== allowed.toLowerCase()) {
-        return { code: "wrong_account", detail: `This SideKiqq brain only accepts ${allowed}.` };
+      if (guard.kind === "owner" && !isAllowedAccount(email, guard.allowed)) {
+        return { code: "wrong_account", detail: `This SideKiqq brain only accepts ${guard.allowed}.` };
       }
 
       await deps.googleTokens.save({
