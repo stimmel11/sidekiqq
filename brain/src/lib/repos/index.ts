@@ -1,6 +1,7 @@
 import type { KV } from "../kv";
 import { AlertsRepo } from "./alerts";
 import { AuditRepo } from "./audit";
+import { ChannelsRepo } from "./channels";
 import { ClientsRepo } from "./clients";
 import { CommandsRepo } from "./commands";
 import { CommitmentsRepo } from "./commitments";
@@ -29,6 +30,7 @@ export interface Repos {
   commands: CommandsRepo;
   audit: AuditRepo;
   connectorRequests: ConnectorRequestsRepo;
+  channels: ChannelsRepo;
 }
 
 export interface RepoOptions {
@@ -59,7 +61,8 @@ export function createRepos(kv: KV, o: RepoOptions): Repos {
     commands: new CommandsRepo(kv, o.prefix, clock),
     audit: new AuditRepo(kv, o.prefix, clock),
     connectorRequests: new ConnectorRequestsRepo(kv, o.prefix, clock),
+    channels: new ChannelsRepo(kv, o.prefix, clock),
   };
 }
 
-export { AlertsRepo, AuditRepo, ClientsRepo, CommandsRepo, CommitmentsRepo, ConnectorRequestsRepo, ConversationsRepo, DecisionsRepo, DevicesRepo, DraftsRepo, FollowUpsRepo, PairingRepo, StateRepo, TimelineRepo };
+export { AlertsRepo, AuditRepo, ChannelsRepo, ClientsRepo, CommandsRepo, CommitmentsRepo, ConnectorRequestsRepo, ConversationsRepo, DecisionsRepo, DevicesRepo, DraftsRepo, FollowUpsRepo, PairingRepo, StateRepo, TimelineRepo };
