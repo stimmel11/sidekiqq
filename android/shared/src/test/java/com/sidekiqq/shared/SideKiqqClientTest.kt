@@ -7,6 +7,11 @@ import com.sidekiqq.shared.model.CommandTarget
 import com.sidekiqq.shared.model.CreateCommandRequest
 import com.sidekiqq.shared.model.CommitmentStatus
 import com.sidekiqq.shared.model.Device
+import com.sidekiqq.shared.model.IngestChannel
+import com.sidekiqq.shared.model.IngestHandleKind
+import com.sidekiqq.shared.model.IngestMessage
+import com.sidekiqq.shared.model.IngestMessagesRequest
+import com.sidekiqq.shared.model.IngestSender
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -141,5 +146,37 @@ class SideKiqqClientTest {
         client.ackCommand("cmd_1", CommandResult.OPENED)
         assertEquals("https://brain.test/api/commands/cmd_1/ack", seen[2].first)
         assertEquals("""{"result":"opened"}""", seen[2].second)
+    }
+
+    @Test
+    fun ingestMessagesPostsTheBatch() = runTest {
+        var seenUrl = ""
+        var seenBody = ""
+        val engine = MockEngine { req ->
+            seenUrl = req.url.toString()
+            seenBody = req.body.toByteArray().decodeToString()
+            respond("""{"accepted":1,"duplicates":0,"mutedThreads":["conv-9"],"future":true}""", HttpStatusCode.OK, jsonHeaders)
+        }
+        val client = SideKiqqClient("https://brain.test", { "t" }, engine)
+        val res = client.ingestMessages(
+            IngestMessagesRequest(
+                channel = IngestChannel(appPackage = "com.google.android.apps.messaging", label = "Pixel"),
+                messages = listOf(
+                    IngestMessage(
+                        threadKey = "conv-1",
+                        from = IngestSender(handle = "+13035550100", handleKind = IngestHandleKind.PHONE),
+                        at = "2026-10-16T14:58:00Z",
+                        text = "hi",
+                        textComplete = true,
+                    ),
+                ),
+            ),
+        )
+        assertEquals("https://brain.test/api/messages/ingest", seenUrl)
+        assertTrue(seenBody.contains("\"handleKind\":\"phone\""))
+        assertTrue(seenBody.contains("\"direction\":\"in\""))
+        assertTrue(!seenBody.contains("null"))
+        assertEquals(1, res.accepted)
+        assertEquals(listOf("conv-9"), res.mutedThreads)
     }
 }
