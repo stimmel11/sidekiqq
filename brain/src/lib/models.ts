@@ -517,6 +517,26 @@ export const DeviceRecordSchema = z.object({
 });
 export type DeviceRecord = z.infer<typeof DeviceRecordSchema>;
 
+/** `GET /api/devices` (owner only): what the owner may see of a device. Never a token, hash or push endpoint. */
+export const DeviceSummarySchema = z.object({
+  id: z.string(),
+  kind: DeviceKindSchema,
+  name: z.string().optional(),
+  createdAt: isoDate,
+  lastSeenAt: isoDate.optional(),
+  /** It holds a push target (FCM token, or a Web Push subscription for `web`). */
+  alerts: z.boolean(),
+});
+export type DeviceSummary = z.infer<typeof DeviceSummarySchema>;
+
+/**
+ * `POST /api/devices/:id/revoke` (owner only). `sessionEnded` is there for every `web` device and
+ * no other kind: false means the browser's dashboard sign-in couldn't be found, so its cookie may still open the
+ * dashboard until it expires (rotate SESSION_SECRET to sign out every browser).
+ */
+export const RevokeDeviceResponseSchema = z.object({ ok: z.literal(true), sessionEnded: z.boolean().optional() });
+export type RevokeDeviceResponse = z.infer<typeof RevokeDeviceResponseSchema>;
+
 // --- Connector requests ("request a connector" flow, docs/CONNECTOR_REQUESTS.md) ------------
 // The owner asks for a service SideKiqq can't use yet. The brain only LOGS the request: nothing
 // is built, connected or enabled here. The build crew builds only requests the owner has marked

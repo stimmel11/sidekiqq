@@ -24,6 +24,8 @@ All endpoints take and return JSON and require `Authorization: Bearer <device to
 | GET/POST | `/api/cron/scan` | `Authorization: Bearer $CRON_SECRET` (Vercel Cron, daily on Hobby / every 30 min on Pro) |
 | POST | `/api/devices/pair-code` | **Owner secret** (`Authorization: Bearer $OWNER_SECRET` or `X-Owner-Secret`). Body `{ label? }` → `{ code, expiresAt, ttlSeconds }` |
 | POST | `/api/devices/pair` | **No auth.** `{ code, device, name? }` → `{ token, deviceId, device }` |
+| GET | `/api/devices` | **Owner secret** (header). `{ items: DeviceSummary[] }`: live devices, no secrets |
+| POST | `/api/devices/:id/revoke` | **Owner secret** (header). Cuts off a lost device → `{ ok: true, sessionEnded? }` (a browser is also signed out of the dashboard) |
 | POST | `/api/connections/google/connect` | **Owner secret** (header) or dashboard session. → `{ url, expiresAt }`: a one-time browser link (`?ticket=`, 5 min). `GET` on it redirects to Google consent; `?secret=` is refused (it would be logged). The old `/api/google/connect` alias was removed. |
 | GET | `/api/google/callback` | Google's OAuth redirect target |
 | GET | `/api/drafts` | *Extension:* pending drafts awaiting approval |

@@ -80,6 +80,8 @@ Pairing / owner endpoints (not device-token auth):
 |---|---|---|---|
 | POST | /api/devices/pair-code | owner secret header | `{ "label"?: string }` → `{ "code": "123456", "expiresAt": string, "ttlSeconds": number }` |
 | POST | /api/devices/pair | none (one-time code, rate-limited per IP) | `{ "code": string, "device": "watch"\|"glasses"\|"medallion"\|"phone"\|"reachy", "name"?: string }` (`web` is refused with 400: browsers never pair) → `{ "token": string, "deviceId": string, "device": string }` |
+| GET | /api/devices | owner secret header | → `{ "items": DeviceSummary[] }`: the live (not revoked) devices, latest activity first. `DeviceSummary` = `{ "id": string, "kind": DeviceKind, "name"?: string, "createdAt": string, "lastSeenAt"?: string, "alerts": boolean }` (`alerts` = it holds an FCM token or a Web Push subscription). Never a token, token hash or push endpoint |
+| POST | /api/devices/:id/revoke | owner secret header | no body → `{ "ok": true, "sessionEnded"?: boolean }`. Cuts off a lost device: its token is 401 from then on and it gets no more alerts or command nudges. For a `web` device it also deletes the Web Push subscription and ends the dashboard sign-in behind it (pages, server actions and API); `sessionEnded` is always there for a `web` device and never for other kinds; `false` means that sign-in wasn't on record, so rotate `SESSION_SECRET` to be sure. Repeatable; 404 `not_found` for an unknown id. A watch set up from the phone shares the phone's token, so revoking the phone cuts off that watch too. A phone's app and a browser signed in on the same phone are two devices: revoke both. A pairing code made on the lost device still works until it expires (10 min by default), so list the devices again after that |
 | GET | /api/connections | owner secret header or dashboard session | → `{ "items": Connection[] }` |
 | POST | /api/connections/:connectorId/connect | owner secret header or dashboard session | → `{ "url": string, "expiresAt": string }` (single-use 5-min link; `GET` on it starts the provider sign-in for the tenant that minted it). The old `/api/google/connect` alias was removed in A2-iii |
 | GET | /api/connections/:connectorId/callback | none (single-use OAuth `state` + PKCE; the state's global entry names the tenant and connector) | redirects to `/dashboard/connections?connect=<code>`. `/api/google/callback` (Google's registered redirect URI) works the same way and shows a small page |
@@ -88,7 +90,8 @@ Pairing / owner endpoints (not device-token auth):
 | GET / POST | /api/connector-requests | owner secret header | "Request a connector" log, see `docs/CONNECTOR_REQUESTS.md`. Logging a request builds, connects and enables nothing |
 | PATCH | /api/connector-requests/:id | owner secret header | `{ "status"?, "prUrl"?, "note"? }` → `{ "request" }` (owner bookkeeping only) |
 
-Device tokens are never accepted on `/api/connections*` (a device token plus a session cookie is refused too). `Connection`
+Device tokens are never accepted on `/api/connections*` (a device token plus a session cookie is refused too), nor on `GET /api/devices` and
+`/api/devices/:id/revoke`, which take the owner secret only (no session cookie). `Connection`
 is defined in `docs/CONNECTORS.md` §9. Devices get no connector endpoints.
 
 Push (FCM) messages are **data-only**: `title`, `body`, `kind` ("email"\|"commitment_overdue"\|"connection_needs_reauth"), optional
