@@ -19,6 +19,8 @@ This file is the build crew's memory. Every session (human or bot) reads it firs
 | QA review | Round 1 done | `QA_REPORT.md`. 8 issues fixed, 6 open (below). |
 
 ## History
+Entries after 2026-12-12 live in `docs/history/`, one file per PR (see its README). Don't add lines here: open crew PRs all appending to this list was the main source of merge conflicts.
+
 - 2026-10-16: First session wrote the architecture, brain, and Android apps. Never committed.
 - 2026-10-21: Work recovered and pushed. Build crew round 1: Android static fixes, QA review + fixes, medallion firmware.
 - 2026-10-21: Reachy Mini added as the fifth device (`crew/reachy-mini`): device kind `reachy`, alert log + `GET /api/alerts`, `POST /api/speak` (OpenAI TTS), and the `/reachy` app.
@@ -260,4 +262,6 @@ Same brain and API contract; Apple devices are thin clients like the Android one
 - Brain changes keep `npx tsc --noEmit` and `npx vitest run` green, and add tests.
 - Nothing may ever send a message except `POST /api/drafts/:id/approve` after explicit user confirmation.
 - Respect `ARCHITECTURE.md`. If you change the contract, update it and both the TS and Kotlin models.
-- Finish by checking off the item here (in the same PR) and adding one line to History.
+- Finish by checking off the item here (in the same PR). Only edit the line of the item you worked on; don't reword or reorder other items.
+- Record History as a new file `docs/history/<YYYY-MM-DD>-<branch-without-crew/>.md` with one line in the old History format. Never add lines to the History section above.
+- Don't update test counts in this file (the Module status count is an old snapshot). Put the count in the PR body.
