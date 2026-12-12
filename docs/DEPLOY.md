@@ -88,7 +88,8 @@ You can use the Vercel Upstash integration instead. Its `KV_REST_API_URL` / `KV_
      no trailing slash. Add `http://localhost:3000/api/google/callback` too if you'll run the brain locally.
    - Copy the client ID and secret.
 5. Back in Vercel, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Optionally set `GOOGLE_ALLOWED_EMAIL` to your
-   address, so no other Google account can be connected. Then **Redeploy**, because environment changes need a new
+   address, so you (the owner) can't connect any other Google account by mistake. Customer accounts connect
+   their own Google account and aren't bound by it. Then **Redeploy**, because environment changes need a new
    deployment.
 
 **The 7-day catch:** while the consent screen is in **Testing**, Google expires the refresh token after 7 days. The

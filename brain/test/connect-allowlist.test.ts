@@ -6,7 +6,10 @@ import { globalKey } from "@/lib/platform/keys";
 import { issueOAuthState } from "@/lib/platform/connect-legs";
 import { completeConnect, issueConnectTicket } from "@/lib/connecting";
 import { customerTenantDeps, ownerTenantDeps } from "@/lib/tenancy";
-import { allowedEmailFor, isAllowedAccount } from "@/lib/connectors/allowed-account";
+import { accountAllowlist, isAllowedAccount } from "@/lib/connectors/allowed-account";
+import { tenantDeps } from "@/lib/deps";
+import { tenantPrefixFor } from "@/lib/platform/keys";
+import { GET as googleCallbackGet } from "@/app/api/google/callback/route";
 import { googleOAuth } from "@/lib/connectors/google/oauth";
 import { outlookOAuth } from "@/lib/connectors/outlook/oauth";
 import { MicrosoftAuth, type FetchLike, type MicrosoftAppConfig } from "@/lib/connectors/outlook/auth";
@@ -70,45 +73,66 @@ function withOutlook(deps: Deps, mail: string): Deps {
   return { ...deps, outlookAuth: () => auth };
 }
 
-describe("allowedEmailFor", () => {
+const OWNER_RULE = { kind: "owner", allowed: OWNER_MAIL };
+
+describe("accountAllowlist", () => {
   it("applies to the legacy owner scope and the owner tenant, not to a customer", async () => {
     const deps = makeDeps();
     await deps.tenants.ensureOwnerTenant();
     expect(deps.tenant.id).toBeNull();
-    expect(await allowedEmailFor(deps, "GOOGLE_ALLOWED_EMAIL")).toBe(OWNER_MAIL);
+    expect(await accountAllowlist(deps, "GOOGLE_ALLOWED_EMAIL")).toEqual(OWNER_RULE);
     const odeps = await ownerTenantDeps(deps);
     expect(odeps.tenant.id).toBeTruthy();
-    expect(await allowedEmailFor(odeps, "MICROSOFT_ALLOWED_EMAIL")).toBe(OWNER_MAIL);
+    expect(await accountAllowlist(odeps, "MICROSOFT_ALLOWED_EMAIL")).toEqual(OWNER_RULE);
     const { cdeps } = await customer(deps);
-    expect(await allowedEmailFor(cdeps, "GOOGLE_ALLOWED_EMAIL")).toBeUndefined();
-    expect(await allowedEmailFor(cdeps, "MICROSOFT_ALLOWED_EMAIL")).toBeUndefined();
+    expect(await accountAllowlist(cdeps, "GOOGLE_ALLOWED_EMAIL")).toEqual({ kind: "none" });
+    expect(await accountAllowlist(cdeps, "MICROSOFT_ALLOWED_EMAIL")).toEqual({ kind: "none" });
   });
 
   it("unset or blank means no allowlist for anyone", async () => {
     const deps = makeDeps();
     process.env.GOOGLE_ALLOWED_EMAIL = "   ";
     delete process.env.MICROSOFT_ALLOWED_EMAIL;
-    expect(await allowedEmailFor(deps, "GOOGLE_ALLOWED_EMAIL")).toBeUndefined();
-    expect(await allowedEmailFor(deps, "MICROSOFT_ALLOWED_EMAIL")).toBeUndefined();
+    expect(await accountAllowlist(deps, "GOOGLE_ALLOWED_EMAIL")).toEqual({ kind: "none" });
+    expect(await accountAllowlist(deps, "MICROSOFT_ALLOWED_EMAIL")).toEqual({ kind: "none" });
   });
 
-  it("fails toward applying it: owner id unreadable or missing, or the owner itself on a t: prefix", async () => {
+  it("the legacy prefix alone keeps the allowlist, whatever id the scope carries", async () => {
     const deps = makeDeps();
     await deps.tenants.ensureOwnerTenant();
-    const { record, cdeps } = await customer(deps);
+    const { record } = await customer(deps);
+    const odd = { ...deps, tenant: { id: record.id, prefix: deps.tenant.prefix } };
+    expect(await accountAllowlist(odd, "GOOGLE_ALLOWED_EMAIL")).toEqual(OWNER_RULE);
+  });
+
+  it("an owner moved to its own t: prefix (§3.2) still gets the allowlist through ownerTenantDeps", async () => {
+    const deps = makeDeps();
+    const owner = await deps.tenants.ensureOwnerTenant();
+    const moved = { ...owner, prefix: tenantPrefixFor(owner.id) };
+    await deps.kv.set(globalKey("tenant", owner.id), JSON.stringify(moved));
+    const odeps = await ownerTenantDeps(deps);
+    expect(odeps.tenant).toEqual({ id: owner.id, prefix: moved.prefix });
+    expect(await accountAllowlist(odeps, "GOOGLE_ALLOWED_EMAIL")).toEqual(OWNER_RULE);
+  });
+
+  it("unsure (refuse, name nobody) for a customer-shaped tenant when g:owner is unreadable or missing", async () => {
+    const deps = makeDeps();
+    await deps.tenants.ensureOwnerTenant();
+    const { cdeps } = await customer(deps);
 
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const broken = { ...cdeps, tenants: Object.assign(Object.create(Object.getPrototypeOf(cdeps.tenants)), cdeps.tenants, { ownerTenantId: async () => { throw new Error("redis down"); } }) };
-    expect(await allowedEmailFor(broken, "GOOGLE_ALLOWED_EMAIL")).toBe(OWNER_MAIL);
-    expect(errors).toHaveBeenCalled();
+    expect(await accountAllowlist(broken, "GOOGLE_ALLOWED_EMAIL")).toEqual({ kind: "unsure" });
+    expect(errors).toHaveBeenCalledTimes(1);
 
-    // No owner record at all: can't prove the tenant isn't the owner.
     await deps.kv.del(globalKey("owner"));
-    expect(await allowedEmailFor(cdeps, "GOOGLE_ALLOWED_EMAIL")).toBe(OWNER_MAIL);
+    expect(await accountAllowlist(cdeps, "GOOGLE_ALLOWED_EMAIL")).toEqual({ kind: "unsure" });
+    expect(errors).toHaveBeenCalledTimes(2); // a missing owner record is logged too
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(OWNER_MAIL);
 
-    // The owner moved to its own t: prefix (§3.2) is still the owner.
-    await deps.kv.set(globalKey("owner"), record.id);
-    expect(await allowedEmailFor(cdeps, "GOOGLE_ALLOWED_EMAIL")).toBe(OWNER_MAIL);
+    // A customer-shaped prefix without an id can't be proven either way.
+    const noId = { ...deps, ...tenantDeps(deps, { id: null, prefix: cdeps.tenant.prefix }) };
+    expect(await accountAllowlist(noId, "GOOGLE_ALLOWED_EMAIL")).toEqual({ kind: "unsure" });
   });
 
   it("matches case-insensitively, ignores surrounding spaces, and an unknown account never matches", () => {
@@ -158,15 +182,34 @@ describe("Google connect with GOOGLE_ALLOWED_EMAIL set", () => {
     expect((await completeConnect(deps, "google", new URLSearchParams({ code: "c", state }))).code).toBe("connected");
   });
 
-  it("a customer is refused (safe side) when the owner tenant id can't be read", async () => {
+  it("unsure: a customer is refused as failed, Google is never called, and the owner's address never shows", async () => {
     const deps = makeDeps();
+    setDeps(deps);
     await deps.tenants.ensureOwnerTenant();
     const { cdeps } = await customer(deps);
-    await deps.kv.del(globalKey("owner"));
-    fakeGoogle("customer@example.com");
-    const state = await cdeps.connections.issueState("google", VERIFIER);
-    expect((await googleOAuth.complete(cdeps, new URLSearchParams({ code: "c", state }))).code).toBe("wrong_account");
+    // A missing g:owner is re-created on the callback leg (depsForTenant); a corrupt one isn't.
+    await deps.kv.set(globalKey("owner"), "corrupt");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const getToken = vi.spyOn(google.auth.OAuth2.prototype, "getToken");
+    const state = await issueOAuthState(cdeps, "google", VERIFIER);
+    // Through /api/google/callback, the page that renders a result's detail.
+    const res = await googleCallbackGet(req("GET", `/api/google/callback?code=c&state=${state}`));
+    const body = await res.text();
+    expect(res.status).toBe(500);
+    expect(body).not.toContain(OWNER_MAIL);
+    expect(getToken).not.toHaveBeenCalled();
     expect(await cdeps.connections.hasRecord("google")).toBe(false);
+  });
+
+  it("the owner's wrong_account page does name the allowed address (owner only)", async () => {
+    const deps = makeDeps();
+    setDeps(deps);
+    await deps.tenants.ensureOwnerTenant();
+    fakeGoogle("someone-else@example.com");
+    const state = await issueOAuthState(await ownerTenantDeps(deps), "google", VERIFIER);
+    const res = await googleCallbackGet(req("GET", `/api/google/callback?code=c&state=${state}`));
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain(OWNER_MAIL);
   });
 });
 
@@ -189,5 +232,17 @@ describe("Outlook connect with MICROSOFT_ALLOWED_EMAIL set", () => {
     const ok = withOutlook(deps, "OWNER@example.com");
     state = await ok.connections.issueState("outlook", VERIFIER);
     expect((await outlookOAuth.complete(ok, new URLSearchParams({ code: "c", state }))).code).toBe("connected");
+  });
+
+  it("unsure: a customer gets failed with no detail and nothing is saved", async () => {
+    const deps = makeDeps();
+    await deps.tenants.ensureOwnerTenant();
+    const { cdeps } = await customer(deps);
+    await deps.kv.del(globalKey("owner"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const c = withOutlook(cdeps, "customer@contoso.com");
+    const state = await c.connections.issueState("outlook", VERIFIER);
+    expect(await outlookOAuth.complete(c, new URLSearchParams({ code: "c", state }))).toEqual({ code: "failed" });
+    expect(await cdeps.connections.hasRecord("outlook")).toBe(false);
   });
 });

@@ -710,11 +710,13 @@ Multi-tenant accounts (before any second customer):
 - **A3** Google sign-in, invite codes, v2 sessions, per-tenant profile, session-auth
   pair-code, platform connector-request queue.
   **A3-i done 2026-12-12 (`crew/owner-allowlist`):** `GOOGLE_ALLOWED_EMAIL` and
-  `MICROSOFT_ALLOWED_EMAIL` apply to the owner tenant only (`lib/connectors/allowed-account.ts`).
-  They are skipped only for a tenant that is provably a customer (has an id, sits on a
-  `${root}:t:<id>` prefix, and `g:owner` names a different tenant); the legacy owner scope, the
-  owner tenant on any prefix, and any tenant while `g:owner` is missing or unreadable keep the
-  allowlist, so a doubt refuses a connect rather than letting the owner attach the wrong mailbox.
+  `MICROSOFT_ALLOWED_EMAIL` apply to the owner tenant only (`lib/connectors/allowed-account.ts`,
+  `accountAllowlist` → `owner` / `none` / `unsure`). `owner`: the legacy scope or any tenant on the
+  legacy prefix, and the tenant `g:owner` names on any prefix; any other mailbox is `wrong_account`
+  (the page names the allowed address, owner only). `none`: a tenant that is provably a customer
+  (id, `${root}:t:<id>` prefix, `g:owner` names someone else) connects its own mailbox. `unsure`:
+  a customer-shaped tenant while `g:owner` is unreadable or missing (logged) → `failed` before the
+  provider is called, with no detail, so the owner's address is never shown to a customer.
   Still to come in A3: one provider account per tenant (`g:ident:gmail:<sha256(sub)>`, §3.4).
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.

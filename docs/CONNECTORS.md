@@ -24,7 +24,7 @@ Outlook slice 1 (2026-11-03): `brain/src/lib/microsoft/mail.ts` is a read-only G
 Gmail shapes. Outlook slice 2 (2026-11-27): registered as the built-in `outlook` connector
 (`lib/connectors/outlook/`, first-party, `email.read` only, scope `Mail.Read` + login scopes
 `offline_access User.Read`) when `MICROSOFT_CLIENT_ID`/`MICROSOFT_CLIENT_SECRET` are set, with Microsoft
-sign-in (v2 endpoints, PKCE S256, `prompt=select_account`, optional `MICROSOFT_ALLOWED_EMAIL`) behind the
+sign-in (v2 endpoints, PKCE S256, `prompt=select_account`, optional `MICROSOFT_ALLOWED_EMAIL`, owner tenant only) behind the
 generic `/api/connections/outlook/*` routes. Graph scope URIs are normalised to short names before they are
 stored. Microsoft has no token revocation endpoint, so disconnect only deletes the stored token. A dead
 refresh token (`invalid_grant`, `interaction_required`, `consent_required`, `login_required`) is a

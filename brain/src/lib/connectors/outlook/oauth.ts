@@ -1,7 +1,7 @@
 import { issueOAuthState } from "../../platform/connect-legs";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
-import { allowedEmailFor, isAllowedAccount } from "../allowed-account";
+import { accountAllowlist, isAllowedAccount } from "../allowed-account";
 import type { ConnectResult, OAuthFlow } from "../oauth";
 import { MicrosoftAuthError, OUTLOOK_CONNECTOR_ID } from "./auth";
 
@@ -15,8 +15,9 @@ import { MicrosoftAuthError, OUTLOOK_CONNECTOR_ID } from "./auth";
  * otherwise the connector isn't registered, so the connect route 404s, and the callback answers
  * `failed`.
  *
- * `MICROSOFT_ALLOWED_EMAIL` (optional) works like `GOOGLE_ALLOWED_EMAIL`: for the owner tenant,
- * any other mailbox is refused and nothing is saved; customer tenants aren't bound by it (A3). The account label comes from Graph `/me` (User.Read).
+ * `MICROSOFT_ALLOWED_EMAIL` (optional) works like `GOOGLE_ALLOWED_EMAIL`: for the owner
+ * tenant, any other mailbox is refused and nothing is saved; customer tenants aren't bound by
+ * it (A3-i, `lib/connectors/allowed-account.ts`). The account label comes from Graph `/me` (User.Read).
  *
  * No `revoke`: Microsoft has no OAuth token revocation endpoint. Disconnect deletes the stored token
  * (a cached access token then stops working: `MicrosoftAuth` re-checks the record on every use); the
@@ -52,9 +53,12 @@ export const outlookOAuth: OAuthFlow = {
     const auth = deps.outlookAuth();
     if (!auth) return { code: "failed" };
     try {
+      // Owner tenant only (A3-i): customers connect their own mailbox. Unsure who this is → refuse
+      // before talking to Microsoft, without naming the owner's address.
+      const guard = await accountAllowlist(deps, "MICROSOFT_ALLOWED_EMAIL");
+      if (guard.kind === "unsure") return { code: "failed" };
+      const allowed = guard.kind === "owner" ? guard.allowed : undefined;
       const t = await auth.exchangeCode(code, codeVerifier);
-      // Owner tenant only (A3): customers connect their own mailbox.
-      const allowed = await allowedEmailFor(deps, "MICROSOFT_ALLOWED_EMAIL");
       let account: string | undefined;
       try {
         account = await auth.readAccount(t.accessToken);
