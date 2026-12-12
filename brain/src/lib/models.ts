@@ -596,3 +596,62 @@ export const UpdateConnectorRequestSchema = z
   .strict()
   .refine((o) => o.status !== undefined || o.prUrl !== undefined || o.note !== undefined, "nothing to update");
 export type UpdateConnectorRequest = z.infer<typeof UpdateConnectorRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// Channels: message ingestion from devices (docs/CHANNELS.md §2, §5.1). Read-only: nothing here sends.
+
+/** Device-sent text is untrusted; these limits bound what one call can store. */
+export const INGEST_MAX_MESSAGES = 50;
+export const INGEST_MAX_BYTES = 64 * 1024;
+
+/**
+ * What a phone reports about one message it could read (a notification). The device never names the
+ * channel `kind`, `source`, `replyVia` or a connector: the brain derives those (lib/channels/ingest.ts).
+ */
+export const IngestMessageSchema = z.object({
+  /** The source's stable conversation id (notification shortcut/conversation id or LocusId). Never a title. */
+  threadKey: z.string().min(1).max(256),
+  threadTitle: z.string().max(500).default(""),
+  isGroup: z.boolean().default(false),
+  /** "out" = the owner's own message (e.g. a MessagingStyle entry from the device user). Default "in". */
+  direction: z.enum(["in", "out"]).default("in"),
+  from: z.object({
+    handle: z.string().min(1).max(128),
+    /** Devices only see phone numbers or display names; API ids (psid/igsid/wa_id) come from webhooks only. */
+    handleKind: z.enum(["phone", "name"]),
+    name: z.string().max(200).optional(),
+  }),
+  at: z.string().datetime({ offset: true }),
+  /** Longer text is cut to 4000 characters and marked incomplete. */
+  text: z.string().max(20_000),
+  /** false when a notification preview may be cut off. */
+  textComplete: z.boolean(),
+  attachments: z
+    .array(z.object({ kind: z.enum(["image", "audio", "video", "file", "other"]), note: z.string().max(200).optional() }))
+    .max(10)
+    .default([]),
+  /** The source's own message id, when it has one (used for dedupe). */
+  externalId: z.string().min(1).max(256).optional(),
+});
+export type IngestMessage = z.infer<typeof IngestMessageSchema>;
+
+export const IngestMessagesRequestSchema = z.object({
+  channel: z.object({
+    /** Android package name of the app the notification came from; mapped through a server-side allowlist. */
+    appPackage: z.string().min(1).max(128).regex(/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/, "must be a package name"),
+    /** Shown to the owner ("Stimmel's Pixel — Messages"). */
+    label: z.string().max(100).default(""),
+  }),
+  messages: z.array(IngestMessageSchema).min(1).max(INGEST_MAX_MESSAGES),
+});
+export type IngestMessagesRequest = z.infer<typeof IngestMessagesRequestSchema>;
+
+export const IngestMessagesResponseSchema = z.object({
+  /** Messages stored by this call. */
+  accepted: z.number().int().min(0),
+  /** Messages already stored earlier (same dedupe key), so not stored again. */
+  duplicates: z.number().int().min(0),
+  /** The `threadKey`s (as the device sent them) the owner muted: stop sending those. */
+  mutedThreads: z.array(z.string()),
+});
+export type IngestMessagesResponse = z.infer<typeof IngestMessagesResponseSchema>;
