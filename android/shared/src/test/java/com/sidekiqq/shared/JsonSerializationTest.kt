@@ -152,6 +152,30 @@ class JsonSerializationTest {
     }
 
     @Test
+    fun commitmentsWithUnknownSourceKindStillDecode() {
+        // A newer brain may emit source kinds this build doesn't know (docs/CHANNELS.md §2). One such
+        // item must not fail the whole list.
+        val items = json.decodeFromString(
+            ItemsResponse.serializer(Commitment.serializer()),
+            """{"items":[{"id":"1","who":"Dana","what":"Send deposit","madeAt":"2026-12-10T15:00:00Z",
+               "dueInferred":false,"status":"open","source":{"kind":"message","ref":"msg_1"},"confidence":"CONFIRMED"},
+               {"id":"2","who":"Lee","what":"Call back","madeAt":"2026-12-10T16:00:00Z",
+               "dueInferred":true,"status":"open","source":{"kind":"carrier_pigeon"},"confidence":"INFERRED"},
+               {"id":"3","who":"Chris","what":"Send W-9","madeAt":"2026-12-10T17:00:00Z",
+               "dueInferred":true,"status":"open","source":{"kind":"email"},"confidence":"LIKELY"}]}"""
+        ).items
+        assertEquals(3, items.size)
+        assertEquals(SourceKind.MESSAGE, items[0].source.kind)
+        assertEquals(SourceKind.MESSAGE, SourceKind.normalize(items[0].source.kind))
+        assertEquals("carrier_pigeon", items[1].source.kind)
+        assertEquals(SourceKind.OTHER, SourceKind.normalize(items[1].source.kind))
+        assertEquals(SourceKind.EMAIL, SourceKind.normalize(items[2].source.kind))
+        // Unknown kinds survive a round trip unchanged.
+        val back = json.decodeFromString(Commitment.serializer(), json.encodeToString(Commitment.serializer(), items[1]))
+        assertEquals("carrier_pigeon", back.source.kind)
+    }
+
+    @Test
     fun commitmentRoundTrip() {
         val c = Commitment(
             id = "x", who = "Chris", what = "Send W-9", madeAt = "2026-10-16T00:00:00Z",

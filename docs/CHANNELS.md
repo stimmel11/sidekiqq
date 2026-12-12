@@ -168,12 +168,15 @@ How it maps into what exists:
 
 - **Timeline, commitments, decisions, follow-ups:** `SourceSchema.kind` gains `"message"` and
   `"voicemail"`, with `ref` = the `ChannelMessage` id (or thread id for a thread-level item), plus
-  an optional `source.channel: ChannelKind`. **Old apps break on new values today:** Kotlin
-  `SourceKind` (android/shared `Models.kt`) and Swift `SourceKind` are strict enums, so one
+  an optional `source.channel: ChannelKind`. **Old apps break on new values:** Kotlin
+  `SourceKind` (android/shared `Models.kt`) and Swift `SourceKind` used to be strict enums, so one
   message-sourced commitment would fail the whole `GET /api/commitments` decode on the phone, watch
   and iPhone. Order: first make both tolerant (a string-backed kind with an `other` fallback, like
   Swift `AlertKind` and Kotlin `Draft.kind` already are) and ship those builds; only then let the
-  brain emit the new values. Until then message-derived records are kept server-side and shown on
+  brain emit the new values. *Status 2026-12-11 (`crew/tolerant-source-kind`):* both clients are
+  tolerant in code (`SourceKind.normalize` / `.normalized`); the brain may emit the new kinds once
+  those builds have shipped to the phone, watch and iPhone (`brain/test/source-kind-tolerance.test.ts`
+  pins the brain's kinds until then). Until then message-derived records are kept server-side and shown on
   the dashboard only. A new `mac_bridge` device kind needs the same treatment (Kotlin `Device` is
   strict too). `AlertKind` and `Draft.kind` are already plain strings on both platforms.
 - **Clients:** extraction sets `ChannelThread.client` with the same "never mix clients" rule as
