@@ -7,6 +7,40 @@ import { DeviceTokenIndex } from "../platform/device-tokens";
 import { isSelf, mayDeliverTo, PushTargetIndex, type PushTargetEntry, type TenantPrefixLookup } from "../platform/push-targets";
 
 /**
+ * Device records with revocation kept outside the record, in `<prefix>:devices:revoked` (id → when).
+ * Updates are read-modify-write with no compare-and-set, and "last seen" isn't awaited (a frozen
+ * function can finish it much later), so a stale copy can overwrite `revoked: true`. Every read
+ * overlays this hash, so nothing but pairing again brings a revoked device back.
+ */
+class DeviceCollection extends Collection<DeviceRecord> {
+  private readonly revokedKey: string;
+  constructor(
+    private readonly store: KV,
+    prefix: string,
+  ) {
+    super(store, prefix, "devices", DeviceRecordSchema);
+    this.revokedKey = `${prefix}:devices:revoked`;
+  }
+
+  async markRevoked(id: string, at: Date): Promise<void> {
+    await this.store.hset(this.revokedKey, id, at.toISOString());
+  }
+
+  override async get(id: string): Promise<DeviceRecord | null> {
+    const d = await super.get(id);
+    if (!d || d.revoked) return d;
+    return (await this.store.hget(this.revokedKey, id)) === null ? d : { ...d, revoked: true };
+  }
+
+  override async all(): Promise<DeviceRecord[]> {
+    const rows = await super.all();
+    if (rows.every((d) => d.revoked)) return rows;
+    const revoked = await this.store.hgetall(this.revokedKey);
+    return rows.map((d) => (!d.revoked && Object.hasOwn(revoked, d.id) ? { ...d, revoked: true } : d));
+  }
+}
+
+/**
  * Paired devices. Only a SHA-256 hash of each bearer token is stored; a lookup index
  * `<prefix>:devtok:<hash>` -> deviceId makes auth O(1).
  *
@@ -20,7 +54,7 @@ import { isSelf, mayDeliverTo, PushTargetIndex, type PushTargetEntry, type Tenan
  * `mayPush` refuse a token another device has claimed since. The per-prefix de-dup still runs.
  */
 export class DevicesRepo {
-  private readonly col: Collection<DeviceRecord>;
+  private readonly col: DeviceCollection;
   private readonly tokens: DeviceTokenIndex;
   private readonly fcm: PushTargetIndex;
   constructor(
@@ -32,7 +66,7 @@ export class DevicesRepo {
     /** Keeps the global `g:fcm` index; without it (tests, release helpers) only this prefix is touched. */
     private readonly prefixOf: TenantPrefixLookup | null = null,
   ) {
-    this.col = new Collection(kv, prefix, "devices", DeviceRecordSchema);
+    this.col = new DeviceCollection(kv, prefix);
     this.tokens = new DeviceTokenIndex(kv);
     this.fcm = new PushTargetIndex(kv, "fcm");
   }
@@ -171,6 +205,7 @@ export class DevicesRepo {
   async revoke(id: string): Promise<boolean> {
     const d = await this.col.get(id);
     if (!d) return false;
+    await this.col.markRevoked(id, this.clock()); // first: a stale write can't undo this one
     await this.col.put({ ...d, revoked: true });
     await this.kv.del(this.tokenKey(d.tokenHash));
     await this.tokens.delIfMatches(d.tokenHash, { deviceId: d.id, tenantId: this.tenantId });
