@@ -2,7 +2,7 @@ import { google } from "googleapis";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
 import { issueOAuthState } from "../../platform/connect-legs";
-import { optional } from "../../env";
+import { allowedEmailFor, isAllowedAccount } from "../allowed-account";
 import { createOAuthClient, GOOGLE_SCOPES, type OAuth2Client } from "../../google/auth";
 import type { ConnectResult, OAuthFlow } from "../oauth";
 
@@ -50,8 +50,9 @@ export const googleOAuth: OAuthFlow = {
       const profile = await google.gmail({ version: "v1", auth: client }).users.getProfile({ userId: "me" });
       const email = profile.data.emailAddress ?? undefined;
 
-      const allowed = optional("GOOGLE_ALLOWED_EMAIL");
-      if (allowed && email?.toLowerCase() !== allowed.toLowerCase()) {
+      // Owner tenant only (A3): customers connect their own mailbox.
+      const allowed = await allowedEmailFor(deps, "GOOGLE_ALLOWED_EMAIL");
+      if (allowed && !isAllowedAccount(email, allowed)) {
         return { code: "wrong_account", detail: `This SideKiqq brain only accepts ${allowed}.` };
       }
 

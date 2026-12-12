@@ -1,7 +1,7 @@
 import { issueOAuthState } from "../../platform/connect-legs";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
-import { optional } from "../../env";
+import { allowedEmailFor, isAllowedAccount } from "../allowed-account";
 import type { ConnectResult, OAuthFlow } from "../oauth";
 import { MicrosoftAuthError, OUTLOOK_CONNECTOR_ID } from "./auth";
 
@@ -15,8 +15,8 @@ import { MicrosoftAuthError, OUTLOOK_CONNECTOR_ID } from "./auth";
  * otherwise the connector isn't registered, so the connect route 404s, and the callback answers
  * `failed`.
  *
- * `MICROSOFT_ALLOWED_EMAIL` (optional) works like `GOOGLE_ALLOWED_EMAIL`: any other mailbox is
- * refused and nothing is saved. The account label comes from Graph `/me` (User.Read).
+ * `MICROSOFT_ALLOWED_EMAIL` (optional) works like `GOOGLE_ALLOWED_EMAIL`: for the owner tenant,
+ * any other mailbox is refused and nothing is saved; customer tenants aren't bound by it (A3). The account label comes from Graph `/me` (User.Read).
  *
  * No `revoke`: Microsoft has no OAuth token revocation endpoint. Disconnect deletes the stored token
  * (a cached access token then stops working: `MicrosoftAuth` re-checks the record on every use); the
@@ -53,7 +53,8 @@ export const outlookOAuth: OAuthFlow = {
     if (!auth) return { code: "failed" };
     try {
       const t = await auth.exchangeCode(code, codeVerifier);
-      const allowed = optional("MICROSOFT_ALLOWED_EMAIL");
+      // Owner tenant only (A3): customers connect their own mailbox.
+      const allowed = await allowedEmailFor(deps, "MICROSOFT_ALLOWED_EMAIL");
       let account: string | undefined;
       try {
         account = await auth.readAccount(t.accessToken);
@@ -62,7 +63,7 @@ export const outlookOAuth: OAuthFlow = {
         if (allowed) throw err;
         console.warn("[outlook] could not read the account address", (err as Error)?.name);
       }
-      if (allowed && account?.toLowerCase() !== allowed.trim().toLowerCase()) {
+      if (allowed && !isAllowedAccount(account, allowed)) {
         return { code: "wrong_account", detail: `This SideKiqq brain only accepts ${allowed}.` };
       }
       await auth.saveConnection(t, deps.clock().toISOString(), account);

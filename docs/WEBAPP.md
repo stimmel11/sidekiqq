@@ -688,7 +688,7 @@ Multi-tenant accounts (before any second customer):
   minted before the release, or while the owner record is unreadable, still work from the owner's
   legacy prefix, owner tenant only. `/api/google/connect` (alias) deleted; `GoogleTokenStore` lost
   its ticket/state wrappers. Before customers can connect (A3): `GOOGLE_ALLOWED_EMAIL` and
-  `MICROSOFT_ALLOWED_EMAIL` are brain-wide and must apply to the owner tenant only, or every
+  `MICROSOFT_ALLOWED_EMAIL` are brain-wide and must apply to the owner tenant only (done in A3-i), or every
   customer connect returns `wrong_account`.
   **A2-iv done 2026-12-09 (`crew/push-index`):** `lib/platform/push-targets.ts`
   (`g:push:<sha256(endpoint)>` / `g:fcm:<sha256(token)>` → `{ tenantId, deviceId }`). `WebPushStore`
@@ -709,6 +709,13 @@ Multi-tenant accounts (before any second customer):
   first (`[needs-human]`).
 - **A3** Google sign-in, invite codes, v2 sessions, per-tenant profile, session-auth
   pair-code, platform connector-request queue.
+  **A3-i done 2026-12-12 (`crew/owner-allowlist`):** `GOOGLE_ALLOWED_EMAIL` and
+  `MICROSOFT_ALLOWED_EMAIL` apply to the owner tenant only (`lib/connectors/allowed-account.ts`).
+  They are skipped only for a tenant that is provably a customer (has an id, sits on a
+  `${root}:t:<id>` prefix, and `g:owner` names a different tenant); the legacy owner scope, the
+  owner tenant on any prefix, and any tenant while `g:owner` is missing or unreadable keep the
+  allowlist, so a doubt refuses a connect rather than letting the owner attach the wrong mailbox.
+  Still to come in A3: one provider account per tenant (`g:ident:gmail:<sha256(sub)>`, §3.4).
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.
