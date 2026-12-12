@@ -2,6 +2,7 @@ import { sha256 } from "./crypto";
 import { tenantDeps, type Deps } from "./deps";
 import type { DeviceRecord } from "./models";
 import { DeviceTokenIndex } from "./platform/device-tokens";
+import { tenantPrefixLookup } from "./platform/push-targets";
 import { legacyOwnerPrefix } from "./platform/keys";
 import type { TenantRecord } from "./platform/tenants";
 import { DevicesRepo } from "./repos/devices";
@@ -68,7 +69,9 @@ export async function ownerTenantDeps(base: Deps): Promise<Deps> {
     tenant: { id: record.id, prefix: base.tenant.prefix },
     // Devices created for the owner (pairing, browser sign-in) also write the global token index.
     // (connectors()/senders() still close over `base`, whose tenant.id is null: same prefix.)
-    repos: { ...base.repos, devices: new DevicesRepo(base.kv, base.tenant.prefix, base.clock, record.id) },
+    repos: { ...base.repos, devices: new DevicesRepo(base.kv, base.tenant.prefix, base.clock, record.id, tenantPrefixLookup(base.tenants)) },
+    // Push targets registered as the owner claim the global g:push/g:fcm entries with the tenant id (A2-iv).
+    webPushSubs: base.webPushSubs.withScope({ tenantId: record.id, prefixOf: tenantPrefixLookup(base.tenants) }),
   };
 }
 
