@@ -379,7 +379,7 @@ and there is no "sign out everywhere" (rotating `SESSION_SECRET` still does that
   `*.notify.windows.com`), with no credentials or port. Others get 400. This blocks SSRF.
 - **Storage:** on the browser's `web` device record, encrypted with the tenant DEK. The global
   `g:push:<sha256(endpoint)>` index (and `g:fcm:<sha256(token)>` for FCM, replacing today's
-  per-prefix de-dup in `setFcmToken`) maps each target to one device in one tenant. On register,
+  per-prefix de-dup in `setFcmToken`; since A2-iv both run, the per-prefix one for rollback) maps each target to one device in one tenant. On register,
   the endpoint or token is cleared from any other device in any tenant, so a browser or phone
   reused by another account never gets the previous account's alerts.
 - **Delivery:** `deliverAlert` (`lib/push/alerts.ts`) already writes the alert log and calls FCM;
@@ -409,7 +409,7 @@ and there is no "sign out everywhere" (rotating `SESSION_SECRET` still does that
 endpoint allowlist and key checks in the schema (`lib/push/endpoint.ts`) and again before every send. Subscriptions
 live in `WebPushStore` (`lib/push/webpush-store.ts`), sealed with `TOKEN_ENCRYPTION_KEY` and bound to the device id
 (A4 moves this to the tenant DEK), with a per-prefix `webpush:ep:<sha256>` index that moves an endpoint to the newest
-device (A2 makes it the global `g:push:` index). `deliverAlert` sends Web Push first and never lets it block FCM or
+device (A2-iv added the global `g:push:` index next to it). `deliverAlert` sends Web Push first and never lets it block FCM or
 the log; 404/410 clear, 429 sets a `webpush:backoff:` key for Retry-After (60 s–1 h), 400/413/5xx keep. `web-push`
 3.6.7 (pinned) sends; VAPID_* unset = off. The worker's `push`/`notificationclick` handlers follow the bullets above
 (`email` → `/dashboard`, `commitment_overdue` → `/dashboard/commitments`, `connection_needs_reauth` →
@@ -689,7 +689,22 @@ Multi-tenant accounts (before any second customer):
   legacy prefix, owner tenant only. `/api/google/connect` (alias) deleted; `GoogleTokenStore` lost
   its ticket/state wrappers. Before customers can connect (A3): `GOOGLE_ALLOWED_EMAIL` and
   `MICROSOFT_ALLOWED_EMAIL` are brain-wide and must apply to the owner tenant only, or every
-  customer connect returns `wrong_account`. Remaining A2: `g:push`/`g:fcm`. `/api/google/callback` is the
+  customer connect returns `wrong_account`.
+  **A2-iv done 2026-12-09 (`crew/push-index`):** `lib/platform/push-targets.ts`
+  (`g:push:<sha256(endpoint)>` / `g:fcm:<sha256(token)>` → `{ tenantId, deviceId }`). `WebPushStore`
+  and `DevicesRepo` (given the tenant id and a tenant → prefix lookup by `tenantDeps` and the owner
+  branch of `ownerTenantDeps`) claim the entry on register, first clearing the target from whichever
+  device held it in any tenant (only while that device still holds exactly it); a new target, clear,
+  revoke, an FCM-invalid token or a push-service gone drop only this device's own entry. Before
+  every send (`deliverWebPush`, `pushTokens` for FCM alerts, the command nudge) the entry is checked:
+  a target another device claimed since is refused and its stale copy dropped, so a failed release
+  still never leaks alerts. No entry (targets from before A2-iv) = unclaimed, delivered as before.
+  The legacy scope (tenant id null: cron, or an unreadable owner record) matches on device id; it
+  writes no claim and deletes a foreign one only after its holder really lost the target. The
+  per-prefix `webpush:ep:` index and the `setFcmToken` de-dup still run (rollback-safe). A failing
+  claim check skips that FCM token for that alert (the nudge, which carries no content, sends anyway).
+  API unchanged. Known narrow race: a send-time drop can remove a target the same device re-registered
+  in between; its next registration restores it. A2 is done except removing `/api/google/callback`: it is the
   registered Google redirect URI, so deleting it needs the owner to change the URI in Google Cloud
   first (`[needs-human]`).
 - **A3** Google sign-in, invite codes, v2 sessions, per-tenant profile, session-auth
