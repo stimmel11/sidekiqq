@@ -1,3 +1,4 @@
+import { ConnectedAccountIndex } from "../platform/connected-accounts";
 import type { Deps } from "../deps";
 import { HttpError } from "../http";
 import { CAPABILITY_LABEL, isCapabilityId, POLICY, TIER_LABEL, type CapabilityId, type Tier } from "./capabilities";
@@ -144,6 +145,13 @@ export async function disconnect(deps: Deps, connectorId: string): Promise<{ ok:
   const connector = findConnector(deps, connectorId);
   const stored = await deps.connections.load(connector.id);
   await deps.connections.clear(connector.id);
+  // A3-ii: the Google account may now be connected by another tenant (best effort; the entry only
+  // ever names this tenant, so a failure just keeps it reserved until this tenant reconnects it).
+  if (connector.id === "google" && stored?.accountId && deps.tenant.id) {
+    await new ConnectedAccountIndex(deps.kv, "gmail")
+      .release(stored.accountId, deps.tenant.id)
+      .catch((err) => console.warn("[connections] google: could not release the account index entry", (err as Error)?.name));
+  }
   if (stored?.status === "needs_reauth") return { ok: true, revoked: true };
   let revoked = false;
   const flow = oauthFlow(connector.id);

@@ -407,3 +407,19 @@ export async function pairDevice(deps: TestDeps, kind: DeviceKind = "watch") {
 
 /** Route context for routes with no dynamic segment (route exports always take a context). */
 export const NO_PARAMS = params<Record<string, never>>({});
+
+/**
+ * An unsigned Google ID token as the token endpoint returns it (accounts A3-ii reads only its
+ * issuer, audience, expiry and `sub`). `sub` defaults to a stable value derived from `email`.
+ */
+export function fakeGoogleIdToken(email: string, opts: { sub?: string; aud?: string; iss?: string; exp?: number } = {}): string {
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const claims = {
+    iss: opts.iss ?? "https://accounts.google.com",
+    aud: opts.aud ?? process.env.GOOGLE_CLIENT_ID ?? "cid.apps.googleusercontent.com",
+    exp: opts.exp ?? 4_102_444_800, // 2100-01-01
+    sub: opts.sub ?? `sub-${email.toLowerCase().replace(/[^a-z0-9]/g, "_")}`,
+    email,
+  };
+  return `${b64({ alg: "RS256", typ: "JWT" })}.${b64(claims)}.sig`;
+}

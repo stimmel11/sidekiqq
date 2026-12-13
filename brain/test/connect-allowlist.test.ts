@@ -15,7 +15,7 @@ import { outlookOAuth } from "@/lib/connectors/outlook/oauth";
 import { MicrosoftAuth, type FetchLike, type MicrosoftAppConfig } from "@/lib/connectors/outlook/auth";
 import { GET as connectGet } from "@/app/api/connections/[connectorId]/connect/route";
 import { GET as callbackGet } from "@/app/api/connections/[connectorId]/callback/route";
-import { makeDeps, req, type TestDeps } from "./fakes";
+import { fakeGoogleIdToken, makeDeps, req, type TestDeps } from "./fakes";
 
 /**
  * Accounts A3-i (docs/WEBAPP.md §3.4): `GOOGLE_ALLOWED_EMAIL` / `MICROSOFT_ALLOWED_EMAIL` guard the
@@ -50,7 +50,7 @@ async function customer(deps: TestDeps) {
 
 function fakeGoogle(email: string) {
   vi.spyOn(google.auth.OAuth2.prototype, "getToken").mockImplementation((async () => ({
-    tokens: { refresh_token: `rt-${email}`, scope: "openid" },
+    tokens: { refresh_token: `rt-${email}`, scope: "openid", id_token: fakeGoogleIdToken(email) },
   })) as never);
   vi.spyOn(google, "gmail").mockReturnValue({ users: { getProfile: async () => ({ data: { emailAddress: email } }) } } as never);
 }

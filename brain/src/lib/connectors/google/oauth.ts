@@ -3,7 +3,10 @@ import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
 import { issueOAuthState } from "../../platform/connect-legs";
 import { accountAllowlist, isAllowedAccount } from "../allowed-account";
-import { createOAuthClient, GOOGLE_SCOPES, type OAuth2Client } from "../../google/auth";
+import { createOAuthClient, GOOGLE_SCOPES, type OAuth2Client, type StoredGoogle } from "../../google/auth";
+import { optional, required } from "../../env";
+import { isCustomerTenantPrefix } from "../../platform/keys";
+import { accountIdFor, ConnectedAccountIndex } from "../../platform/connected-accounts";
 import type { ConnectResult, OAuthFlow } from "../oauth";
 
 /**
@@ -47,9 +50,14 @@ export const googleOAuth: OAuthFlow = {
       if (guard.kind === "unsure") return { code: "failed" };
       const client = createOAuthClient();
       const { tokens } = await client.getToken({ code, codeVerifier });
-      let refreshToken = tokens.refresh_token ?? undefined;
-      if (!refreshToken) refreshToken = (await deps.googleTokens.load())?.refreshToken;
-      if (!refreshToken) return { code: "no_refresh_token" };
+      // A3-ii: the Google account's stable id, from the ID token Google's token endpoint just
+      // returned to us over TLS (OIDC Core §3.1.3.7). No id → nothing to bind → refuse.
+      const subject = googleIdTokenSubject(tokens.id_token, required("GOOGLE_CLIENT_ID"), deps.clock().getTime());
+      if (!subject) {
+        console.error("[google] callback: no usable ID token (sub); refusing the connect");
+        return { code: "failed" };
+      }
+      const accountId = accountIdFor(subject);
       client.setCredentials(tokens);
       const profile = await google.gmail({ version: "v1", auth: client }).users.getProfile({ userId: "me" });
       const email = profile.data.emailAddress ?? undefined;
@@ -57,13 +65,47 @@ export const googleOAuth: OAuthFlow = {
       if (guard.kind === "owner" && !isAllowedAccount(email, guard.allowed)) {
         return { code: "wrong_account", detail: `This SideKiqq brain only accepts ${guard.allowed}.` };
       }
+      // The owner's own mailbox is never attachable to a customer, even before the owner has
+      // reconnected and so claimed it in the index below.
+      const ownerMailbox = optional("GOOGLE_ALLOWED_EMAIL")?.trim();
+      if (guard.kind === "none" && ownerMailbox && isCustomerTenantPrefix(deps.tenant.prefix) && isAllowedAccount(email, ownerMailbox)) {
+        return { code: "account_taken" };
+      }
 
-      await deps.googleTokens.save({
-        refreshToken,
-        ...(email ? { email } : {}),
-        ...(tokens.scope ? { scope: tokens.scope } : {}),
-        connectedAt: deps.clock().toISOString(),
-      });
+      const previous = await deps.googleTokens.load();
+      let refreshToken = tokens.refresh_token ?? undefined;
+      if (!refreshToken && previous && isSameAccount(previous, accountId, email)) refreshToken = previous.refreshToken;
+      if (!refreshToken) return { code: "no_refresh_token" };
+
+      // One Google account per tenant. The legacy owner scope (no tenant id: the owner record is
+      // unreadable) can't claim; it is the owner, already held to the allowlist above.
+      const tenantId = deps.tenant.id;
+      const index = new ConnectedAccountIndex(deps.kv, "gmail");
+      let fresh = false;
+      if (tenantId) {
+        const claim = await index.claim(accountId, tenantId);
+        if (claim.kind === "taken") return { code: "account_taken" };
+        fresh = claim.fresh;
+      } else if (isCustomerTenantPrefix(deps.tenant.prefix)) {
+        return { code: "failed" };
+      }
+
+      try {
+        await deps.googleTokens.save({
+          refreshToken,
+          ...(email ? { email } : {}),
+          accountId,
+          ...(tokens.scope ? { scope: tokens.scope } : {}),
+          connectedAt: deps.clock().toISOString(),
+        });
+      } catch (err) {
+        if (fresh && tenantId) await index.release(accountId, tenantId).catch(() => undefined);
+        throw err;
+      }
+      // Switched to another Google account: let go of the old one (best effort).
+      if (tenantId && previous?.accountId && previous.accountId !== accountId) {
+        await index.release(previous.accountId, tenantId).catch((err) => console.warn("[google] could not release the previous account", (err as Error)?.name));
+      }
       return { code: "connected", ...(email ? { account: email } : {}) };
     } catch (err) {
       console.error("[google] callback failed", err);
@@ -83,3 +125,39 @@ export const googleOAuth: OAuthFlow = {
     }
   },
 };
+
+/** Reusing the stored refresh token is only safe for the same Google account. */
+function isSameAccount(previous: StoredGoogle, accountId: string, email: string | undefined): boolean {
+  if (previous.accountId) return previous.accountId === accountId;
+  return isAllowedAccount(email, previous.email ?? "");
+}
+
+const GOOGLE_ISSUERS = new Set(["https://accounts.google.com", "accounts.google.com"]);
+const SUB_RE = /^[A-Za-z0-9_-]{1,255}$/;
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+/**
+ * The `sub` of an ID token that came straight from Google's token endpoint, after checking its
+ * issuer, audience and expiry. The signature is not checked: the token arrived over TLS from the
+ * token endpoint in exchange for our code (OIDC Core §3.1.3.7 allows that), and it is only used to
+ * name the account, never to sign anyone in. Null when missing or malformed.
+ */
+export function googleIdTokenSubject(idToken: string | null | undefined, clientId: string, nowMs: number): string | null {
+  if (typeof idToken !== "string") return null;
+  const [, payload, ...rest] = idToken.split(".");
+  if (payload === undefined || rest.length !== 1) return null;
+  let claims: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    claims = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (typeof claims.iss !== "string" || !GOOGLE_ISSUERS.has(claims.iss)) return null;
+  const aud = claims.aud;
+  if (!(aud === clientId || (Array.isArray(aud) && aud.includes(clientId)))) return null;
+  if (typeof claims.exp !== "number" || claims.exp * 1000 + CLOCK_SKEW_MS < nowMs) return null;
+  if (typeof claims.sub !== "string" || !SUB_RE.test(claims.sub)) return null;
+  return claims.sub;
+}

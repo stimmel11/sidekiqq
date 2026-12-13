@@ -39,6 +39,11 @@ export const StoredConnectionSchema = z.object({
   secretKind: z.enum(["refresh_token", "app_password"]),
   /** Account label shown to the owner (usually an email address). */
   account: z.string().optional(),
+  /**
+   * sha256 of the provider's stable account id (Google `sub`), for the one-account-per-tenant
+   * index (lib/platform/connected-accounts.ts). Absent on connections made before accounts A3-ii.
+   */
+  accountId: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   /** Scopes the provider actually granted. Empty = unknown (e.g. a legacy record without `scope`). */
   grantedScopes: z.array(z.string()),
   connectedAt: z.string(),

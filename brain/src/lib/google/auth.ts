@@ -29,6 +29,8 @@ export const GOOGLE_SCOPES = [
 const StoredGoogleSchema = z.object({
   refreshToken: z.string(),
   email: z.string().optional(),
+  /** sha256 of the Google `sub` (see StoredConnection.accountId). */
+  accountId: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   scope: z.string().optional(),
   connectedAt: z.string(),
 });
@@ -67,6 +69,7 @@ export class GoogleTokenStore {
       secret: parsed.refreshToken,
       secretKind: "refresh_token",
       ...(parsed.email ? { account: parsed.email } : {}),
+      ...(parsed.accountId ? { accountId: parsed.accountId } : {}),
       grantedScopes: parseScopes(parsed.scope),
       connectedAt: parsed.connectedAt,
       ...(existing?.enabled ? { enabled: existing.enabled } : {}),
@@ -80,6 +83,7 @@ export class GoogleTokenStore {
     return {
       refreshToken: c.secret,
       ...(c.account ? { email: c.account } : {}),
+      ...(c.accountId ? { accountId: c.accountId } : {}),
       ...(c.grantedScopes.length ? { scope: c.grantedScopes.join(" ") } : {}),
       connectedAt: c.connectedAt,
     };

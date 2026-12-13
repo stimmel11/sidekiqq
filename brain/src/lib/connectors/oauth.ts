@@ -11,7 +11,7 @@ import { krogerOAuth } from "./kroger/oauth";
  */
 
 /** Why a callback did not connect. Codes, not free text, so they can go in a redirect URL. */
-export const CONNECT_RESULTS = ["connected", "cancelled", "invalid", "expired", "no_refresh_token", "wrong_account", "failed"] as const;
+export const CONNECT_RESULTS = ["connected", "cancelled", "invalid", "expired", "no_refresh_token", "wrong_account", "account_taken", "failed"] as const;
 export type ConnectResultCode = (typeof CONNECT_RESULTS)[number];
 
 export type ConnectResult = { code: "connected"; account?: string } | { code: Exclude<ConnectResultCode, "connected">; detail?: string };
@@ -55,5 +55,10 @@ export const CONNECT_RESULT_TEXT: Record<ConnectResultCode, { status: number; ti
     message: "Google did not return a refresh token. Remove SideKiqq's access at myaccount.google.com/permissions and connect again.",
   },
   wrong_account: { status: 403, title: "Wrong account", message: "That account isn't the one this SideKiqq brain accepts, so nothing was saved." },
+  account_taken: {
+    status: 409,
+    title: "Account already connected",
+    message: "That account is already connected to another SideKiqq account, so nothing was saved. Disconnect it there first.",
+  },
   failed: { status: 500, title: "Connection failed", message: "The sign-in couldn't be completed. Check the server logs and try again." },
 };
