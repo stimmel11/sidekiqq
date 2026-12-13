@@ -91,7 +91,10 @@ export class ConnectedAccountIndex {
       return again !== null && again !== "unreadable" && again.tenantId === tenantId ? { kind: "claimed", fresh: false } : { kind: "taken" };
     }
     if (existing === "unreadable") return { kind: "taken" };
-    return existing.tenantId === tenantId ? { kind: "claimed", fresh: false } : { kind: "taken" };
+    if (existing.tenantId !== tenantId) return { kind: "taken" };
+    // Our own claim: refresh `at`, so the orphan guard covers this callback's claim → save window too.
+    await this.kv.set(this.key(accountId), value);
+    return { kind: "claimed", fresh: false };
   }
 
   /** Drops the entry only if it still names `tenantId`; another tenant's claim is never touched. */

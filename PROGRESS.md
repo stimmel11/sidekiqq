@@ -85,7 +85,7 @@ This file is the build crew's memory. Every session (human or bot) reads it firs
 - 2026-12-10: Web app slice 3b-ii-b-iii (`crew/device-revoke`): owner-only `GET /api/devices` + `POST /api/devices/:id/revoke` (token, alerts, Web Push subscription and, for a browser, its dashboard sign-in). Slice 3 done; QA M3 closed. 1317 brain tests.
 - 2026-12-11: Channels extraction slice 0 (`crew/tolerant-source-kind`): Kotlin/Swift `SourceKind` now tolerate unknown `source.kind` values (reserved `message`/`voicemail`), brain test pins its kinds until those builds ship. No API changes.
 - 2026-12-12: Accounts slice A3-i (`crew/owner-allowlist`): `GOOGLE_ALLOWED_EMAIL`/`MICROSOFT_ALLOWED_EMAIL` apply to the owner tenant only, so customers can connect their own mailboxes; unsure tenants are refused without seeing the owner's address. 1384 brain tests.
-- 2026-12-13: Accounts A3-ii (`crew/gmail-ident`): one Google account per tenant via `g:ident:gmail:<sha256(sub)>`, new connect result `account_taken`, orphaned-claim takeover, disconnect releases after revoke. 1419 brain tests.
+- 2026-12-13: Accounts A3-ii (`crew/gmail-ident`): one Google account per tenant via `g:ident:gmail:<sha256(sub)>`, new connect result `account_taken`, orphaned-claim takeover, disconnect releases after revoke. 1423 brain tests.
 
 ## Backlog (top = next)
 

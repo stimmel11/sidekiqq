@@ -320,6 +320,54 @@ describe("Google connect: one account per tenant", () => {
 });
 
 describe("orphaned claims are taken over", () => {
+  it("never from the owner tenant, even when its record can't be read right now", async () => {
+    const { deps, a } = await setup();
+    const ownerId = (await deps.tenants.ownerTenantId())!;
+    await a.kv.set(identKey("owner@example.com"), JSON.stringify({ tenantId: ownerId, at: 0 }));
+    await deps.kv.set(globalKey("tenant", ownerId), "{corrupt");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    signInAs("owner@example.com");
+    expect(await connect(a)).toBe("account_taken");
+    expect(JSON.parse((await a.kv.get(identKey("owner@example.com")))!).tenantId).toBe(ownerId);
+  });
+
+  it("not while g:owner is unreadable", async () => {
+    const { deps, a, b } = await setup();
+    signInAs("shared@example.com");
+    expect(await connect(a)).toBe("connected");
+    await a.connections.clear("google");
+    await a.kv.set(identKey("shared@example.com"), JSON.stringify({ tenantId: a.tenant.id, at: 0 }));
+    await deps.kv.set(globalKey("owner"), "corrupt");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const state = await issueOAuthState(b, "google", VERIFIER);
+    expect((await googleOAuth.complete(b, new URLSearchParams({ code: "c", state }), deps)).code).toBe("account_taken");
+  });
+
+  it("not from a holder whose tenant record or Google record can't be read", async () => {
+    const { a, b } = await setup();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    signInAs("shared@example.com");
+    expect(await connect(a)).toBe("connected");
+    await a.kv.set(identKey("shared@example.com"), JSON.stringify({ tenantId: a.tenant.id, at: 0 }));
+    // Google record present but undecryptable (e.g. a key change without _PREV).
+    process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+    expect(await connect(b)).toBe("account_taken");
+    // Corrupt holder tenant record.
+    await a.kv.set(globalKey("tenant", a.tenant.id!), "{corrupt");
+    expect(await connect(b)).toBe("account_taken");
+  });
+
+  it("the holder re-claiming refreshes the age guard", async () => {
+    const { a, b } = await setup();
+    const index = new ConnectedAccountIndex(a.kv, "gmail", () => a.clock().getTime());
+    const id = sha256(subOf("shared@example.com"));
+    await a.kv.set(identKey("shared@example.com"), JSON.stringify({ tenantId: a.tenant.id, at: 0 }));
+    expect(await index.claim(id, a.tenant.id!)).toEqual({ kind: "claimed", fresh: false });
+    expect(JSON.parse((await a.kv.get(identKey("shared@example.com")))!).at).toBe(a.clock().getTime());
+    signInAs("shared@example.com");
+    expect(await connect(b)).toBe("account_taken"); // a has no connection, but the claim is young
+  });
+
   it("without a platform base the flow never takes over and refuses (fail closed)", async () => {
     const { a, b } = await setup();
     await a.kv.set(identKey("shared@example.com"), JSON.stringify({ tenantId: T1, at: 0 }));

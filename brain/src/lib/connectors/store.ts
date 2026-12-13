@@ -146,6 +146,18 @@ export class ConnectionStore {
     return stored;
   }
 
+  /**
+   * Like `load`, but tells "no record at all" (`missing`) apart from a record that exists and can't
+   * be decrypted or parsed (`unreadable`), for callers that must fail closed on the latter
+   * (lib/platform/connected-accounts.ts takeover). A record that vanishes mid-call is `unreadable`.
+   */
+  async inspect(connectorId: string): Promise<{ kind: "missing" } | { kind: "unreadable" } | { kind: "found"; stored: StoredConnection }> {
+    const raw = await this.kv.get(this.tokenKey(connectorId));
+    if (!raw && !(connectorId === "google" && (await this.kv.get(this.legacyGoogleKey())))) return { kind: "missing" };
+    const stored = await this.load(connectorId);
+    return stored ? { kind: "found", stored } : { kind: "unreadable" };
+  }
+
   /** §8 step 3. Runs only when the new record is missing. Never deletes the legacy record. */
   private async migrateLegacyGoogle(): Promise<StoredConnection | null> {
     const raw = await this.kv.get(this.legacyGoogleKey());

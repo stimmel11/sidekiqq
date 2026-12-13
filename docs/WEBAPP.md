@@ -725,9 +725,11 @@ Multi-tenant accounts (before any second customer):
   expiry and format checked; no signature check, OIDC Core §3.1.3.7; no usable token → `failed`),
   claims the entry (SET NX) before saving, and stores only the hash on the connection
   (`StoredConnection.accountId`). Another tenant's entry → new result `account_taken` (409, no
-  detail); an unreadable entry refuses too. A claim is taken over only when its holder has really
-  lost the account (tenant missing or `deleting`, or its stored Google connection no longer names
-  it) and the claim is over 10 minutes old. A customer is also refused the owner's mailbox when the
+  detail); an unreadable entry refuses too. A claim is taken over only when its holder has provably
+  lost the account (its `g:tenant` record absent or readable as `deleting`, or its Google
+  connection absent or readable and naming another account; `ConnectionStore.inspect`) and the
+  claim is over 10 minutes old (a holder re-claiming refreshes it). Never from the owner tenant;
+  anything unreadable (`g:owner`, the tenant record, the connection) or any error keeps the claim. A customer is also refused the owner's mailbox when the
   owner's connection predates A3-ii (no `accountId`, same address) or matches `GOOGLE_ALLOWED_EMAIL`.
   Disconnect releases the entry after the revoke attempt (a Google revoke kills the whole grant);
   switching accounts releases the old one; a failed save releases a claim it just made. The stored

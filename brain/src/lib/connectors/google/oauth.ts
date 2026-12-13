@@ -5,7 +5,7 @@ import { issueOAuthState } from "../../platform/connect-legs";
 import { accountAllowlist, isAllowedAccount } from "../allowed-account";
 import { createOAuthClient, GOOGLE_SCOPES, type OAuth2Client, type StoredGoogle } from "../../google/auth";
 import { optional, required } from "../../env";
-import { isCustomerTenantPrefix } from "../../platform/keys";
+import { globalKey, isCustomerTenantPrefix } from "../../platform/keys";
 import { accountIdFor, ConnectedAccountIndex, takeOverIfOrphaned } from "../../platform/connected-accounts";
 import { depsForTenant, ownerTenantDeps } from "../../tenancy";
 import type { ConnectResult, OAuthFlow } from "../oauth";
@@ -130,13 +130,32 @@ export const googleOAuth: OAuthFlow = {
   },
 };
 
-/** Whether the holder tenant still has this Google account connected (see takeOverIfOrphaned). */
+/**
+ * Whether the holder tenant still has this Google account (see takeOverIfOrphaned). Fails closed:
+ * only a provably gone holder is `lost` — its `g:tenant` record absent or readable as `deleting`,
+ * or its Google connection absent or readable and naming another account. The owner tenant is
+ * never `lost`; an unreadable owner id, tenant record or connection, or any error, is `holds`.
+ */
 async function holderStillHas(base: Deps, holderTenantId: string, accountId: string): Promise<"holds" | "lost"> {
-  if (isCustomerTenantPrefix(base.tenant.prefix)) return "holds"; // no platform base: can't look, so never take over
-  const holder = await depsForTenant(base, holderTenantId);
-  if (!holder) return "lost"; // unknown or `deleting` tenant
-  const stored = await holder.connections.load("google");
-  return stored?.accountId === accountId ? "holds" : "lost";
+  try {
+    if (isCustomerTenantPrefix(base.tenant.prefix)) return "holds"; // no platform base: can't look, so never take over
+    const ownerId = await base.tenants.ownerTenantId();
+    if (ownerId === null || ownerId === holderTenantId) return "holds";
+    const raw = await base.kv.get(globalKey("tenant", holderTenantId));
+    if (raw === null) return "lost";
+    const status = (JSON.parse(raw) as { status?: unknown })?.status;
+    if (status === "deleting") return "lost";
+    if (status !== "active") return "holds";
+    const holder = await depsForTenant(base, holderTenantId);
+    if (!holder || holder.tenant.id !== holderTenantId) return "holds";
+    const found = await holder.connections.inspect("google");
+    if (found.kind === "missing") return "lost";
+    if (found.kind === "unreadable") return "holds";
+    return found.stored.accountId === accountId ? "holds" : "lost";
+  } catch (err) {
+    console.warn("[google] could not check an account holder; keeping its claim", (err as Error)?.name);
+    return "holds";
+  }
 }
 
 /**
