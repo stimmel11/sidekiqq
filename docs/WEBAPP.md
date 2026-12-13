@@ -205,7 +205,9 @@ sign-in within 5 minutes):
 1. Mark the tenant `status: "deleting"`; every principal for it is refused from now on.
 2. Revoke each connection at the provider (best effort, as disconnect does today).
 3. Delete the DEK from the tenant record (crypto-shred: anything missed is unreadable).
-4. Delete global index entries: `g:devtok` for each device, `g:sess`, `g:ident:*`, `g:push`,
+4. Delete global index entries: `g:devtok` for each device, `g:sess`, `g:ident:*` (read the
+   connection's `accountId` before step 3, or let the takeover rule of A3-ii reclaim
+   `g:ident:gmail:` entries of a `deleting`/missing tenant), `g:push`,
    `g:fcm`. Live `g:pair` codes have no tenant → codes index and are left to expire: the pair
    route refuses a code whose tenant is missing or not `active`.
 5. `SCAN MATCH ${REDIS_PREFIX}:t:<id>:*` and delete in batches (the `KV` interface gains `scanKeys`), then the
@@ -717,7 +719,24 @@ Multi-tenant accounts (before any second customer):
   (id, `${root}:t:<id>` prefix, `g:owner` names someone else) connects its own mailbox. `unsure`:
   a customer-shaped tenant while `g:owner` is unreadable or missing (logged) → `failed` before the
   provider is called, with no detail, so the owner's address is never shown to a customer.
-  Still to come in A3: one provider account per tenant (`g:ident:gmail:<sha256(sub)>`, §3.4).
+  **A3-ii done 2026-12-13 (`crew/gmail-ident`):** one Google account per tenant
+  (`lib/platform/connected-accounts.ts`, `g:ident:gmail:<sha256(sub)>` → `{ tenantId, at }`). The
+  Google callback reads `sub` from the ID token the token endpoint returned (issuer, audience,
+  expiry and format checked; no signature check, OIDC Core §3.1.3.7; no usable token → `failed`),
+  claims the entry (SET NX) before saving, and stores only the hash on the connection
+  (`StoredConnection.accountId`). Another tenant's entry → new result `account_taken` (409, no
+  detail); an unreadable entry refuses too. A claim is taken over only when its holder has really
+  lost the account (tenant missing or `deleting`, or its stored Google connection no longer names
+  it) and the claim is over 10 minutes old. A customer is also refused the owner's mailbox when the
+  owner's connection predates A3-ii (no `accountId`, same address) or matches `GOOGLE_ALLOWED_EMAIL`.
+  Disconnect releases the entry after the revoke attempt (a Google revoke kills the whole grant);
+  switching accounts releases the old one; a failed save releases a claim it just made. The stored
+  refresh token is reused only for the same account. The legacy owner scope (no tenant id) doesn't
+  claim. Flows get the platform base as a third `complete` argument; without it a customer flow
+  never takes over and refuses. Known narrow race: a tenant's own concurrent disconnect and
+  reconnect can leave its connection without an entry until the next connect.
+  Still to come in A3: the same for Microsoft (`g:ident:microsoft:`), Google sign-in, invite codes,
+  v2 sessions, per-tenant profile, session-auth pair-code, connector-request queue.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.

@@ -145,14 +145,19 @@ export async function disconnect(deps: Deps, connectorId: string): Promise<{ ok:
   const connector = findConnector(deps, connectorId);
   const stored = await deps.connections.load(connector.id);
   await deps.connections.clear(connector.id);
-  // A3-ii: the Google account may now be connected by another tenant (best effort; the entry only
-  // ever names this tenant, so a failure just keeps it reserved until this tenant reconnects it).
-  if (connector.id === "google" && stored?.accountId && deps.tenant.id) {
+  // A3-ii: release the Google account only after the revoke below (a Google revoke kills the whole
+  // grant, so releasing first could let another tenant connect and then lose its fresh token).
+  // Best effort: an entry left behind is taken over once this tenant no longer holds the account.
+  const releaseAccount = async () => {
+    if (connector.id !== "google" || !stored?.accountId || !deps.tenant.id) return;
     await new ConnectedAccountIndex(deps.kv, "gmail")
       .release(stored.accountId, deps.tenant.id)
       .catch((err) => console.warn("[connections] google: could not release the account index entry", (err as Error)?.name));
+  };
+  if (stored?.status === "needs_reauth") {
+    await releaseAccount();
+    return { ok: true, revoked: true };
   }
-  if (stored?.status === "needs_reauth") return { ok: true, revoked: true };
   let revoked = false;
   const flow = oauthFlow(connector.id);
   if (stored && stored.secretKind === "refresh_token" && flow?.revoke) {
@@ -164,6 +169,7 @@ export async function disconnect(deps: Deps, connectorId: string): Promise<{ ok:
       console.warn(`[connections] ${connector.id}: provider revoke failed; the local credential was deleted`, (err as Error)?.message);
     }
   }
+  await releaseAccount();
   return { ok: true, revoked };
 }
 

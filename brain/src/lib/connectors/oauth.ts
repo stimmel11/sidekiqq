@@ -19,8 +19,12 @@ export type ConnectResult = { code: "connected"; account?: string } | { code: Ex
 export interface OAuthFlow {
   /** Provider consent URL. Creates the single-use `state` (with its PKCE verifier) first. */
   authUrl(deps: Deps): Promise<string>;
-  /** Handles the provider redirect: validates `state`, exchanges the code, stores the credential. */
-  complete(deps: Deps, query: URLSearchParams): Promise<ConnectResult>;
+  /**
+   * Handles the provider redirect: validates `state`, exchanges the code, stores the credential.
+   * `deps` is the tenant's; `base` the platform on the legacy owner scope (what `depsForTenant` and
+   * `ownerTenantDeps` take), for flows that look at other tenants. Absent = `deps` is the base.
+   */
+  complete(deps: Deps, query: URLSearchParams, base?: Deps): Promise<ConnectResult>;
   /**
    * Revokes the stored credential at the provider. Returns normally when the provider says it is
    * already revoked; throws on any other failure (callers treat it as best effort).
