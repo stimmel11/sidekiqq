@@ -39,6 +39,11 @@ export const StoredConnectionSchema = z.object({
   secretKind: z.enum(["refresh_token", "app_password"]),
   /** Account label shown to the owner (usually an email address). */
   account: z.string().optional(),
+  /**
+   * sha256 of the provider's stable account id (Google `sub`), for the one-account-per-tenant
+   * index (lib/platform/connected-accounts.ts). Absent on connections made before accounts A3-ii.
+   */
+  accountId: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   /** Scopes the provider actually granted. Empty = unknown (e.g. a legacy record without `scope`). */
   grantedScopes: z.array(z.string()),
   connectedAt: z.string(),
@@ -139,6 +144,18 @@ export class ConnectionStore {
       }
     }
     return stored;
+  }
+
+  /**
+   * Like `load`, but tells "no record at all" (`missing`) apart from a record that exists and can't
+   * be decrypted or parsed (`unreadable`), for callers that must fail closed on the latter
+   * (lib/platform/connected-accounts.ts takeover). A record that vanishes mid-call is `unreadable`.
+   */
+  async inspect(connectorId: string): Promise<{ kind: "missing" } | { kind: "unreadable" } | { kind: "found"; stored: StoredConnection }> {
+    const raw = await this.kv.get(this.tokenKey(connectorId));
+    if (!raw && !(connectorId === "google" && (await this.kv.get(this.legacyGoogleKey())))) return { kind: "missing" };
+    const stored = await this.load(connectorId);
+    return stored ? { kind: "found", stored } : { kind: "unreadable" };
   }
 
   /** §8 step 3. Runs only when the new record is missing. Never deletes the legacy record. */

@@ -84,7 +84,7 @@ export async function completeConnect(base: Deps, connectorId: string, query: UR
     deps = await ownerTenantDeps(base);
   }
   try {
-    return await flow.complete(deps, query);
+    return await flow.complete(deps, query, base);
   } finally {
     await burnState(deps, stateConnector, state);
   }

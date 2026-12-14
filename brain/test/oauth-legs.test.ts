@@ -15,7 +15,7 @@ import { GET as callbackGet } from "@/app/api/connections/[connectorId]/callback
 import { GET as googleCallbackGet } from "@/app/api/google/callback/route";
 import { middleware } from "@/middleware";
 import { NextRequest } from "next/server";
-import { makeDeps, req, type TestDeps } from "./fakes";
+import { fakeGoogleIdToken, makeDeps, req, type TestDeps } from "./fakes";
 
 /**
  * Accounts slice A2-iii (docs/WEBAPP.md §3.1, §3.4): connect tickets and OAuth states have global
@@ -52,7 +52,7 @@ async function customer(deps: TestDeps) {
 /** Google's token exchange and profile read, faked: returns a refresh token for `email`. */
 function fakeGoogle(email: string) {
   const getToken = vi.spyOn(google.auth.OAuth2.prototype, "getToken").mockImplementation((async () => ({
-    tokens: { refresh_token: `rt-${email}`, scope: "openid" },
+    tokens: { refresh_token: `rt-${email}`, scope: "openid", id_token: fakeGoogleIdToken(email) },
   })) as never);
   vi.spyOn(google, "gmail").mockReturnValue({ users: { getProfile: async () => ({ data: { emailAddress: email } }) } } as never);
   return getToken;
