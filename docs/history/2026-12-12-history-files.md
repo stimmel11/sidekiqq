@@ -1,0 +1,1 @@
+- 2026-12-12: Crew rules (`crew/history-files`): History moves to one file per PR in `docs/history/`, and PRs stop updating the test count in `PROGRESS.md`, so open crew PRs no longer conflict on the same lines. Docs only.
