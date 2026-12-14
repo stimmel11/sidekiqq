@@ -4,11 +4,12 @@ import { sha256 } from "../crypto";
 import { globalKey, isTenantId } from "./keys";
 
 /**
- * One provider account per tenant (docs/WEBAPP.md §3.1, §3.4; accounts slice A3-ii).
+ * One provider account per tenant (docs/WEBAPP.md §3.1, §3.4; accounts slices A3-ii, A3-iii).
  *
- *   g:ident:gmail:<sha256(sub)> → { tenantId }
+ *   g:ident:gmail:<sha256(sub)>      → { tenantId, at }   Google, by the ID token's `sub`
+ *   g:ident:microsoft:<sha256(id)>   → { tenantId, at }   Microsoft, by Graph `/me` `id`
  *
- * A Google account (by its stable `sub`, never its email: emails change) may be connected to one
+ * A provider account (by its stable id, never its email: emails change) may be connected to one
  * tenant only, so a customer can't attach someone else's mailbox through a browser that is still
  * signed in to it. The connect callback claims the entry before it saves the credential; a
  * disconnect, or a reconnect with a different account, releases the old one.
@@ -21,7 +22,15 @@ import { globalKey, isTenantId } from "./keys";
  * - The stored connection keeps only the hash (`StoredConnection.accountId`), never the raw `sub`.
  */
 
-export type ConnectedAccountProvider = "gmail";
+export const CONNECTED_ACCOUNT_PROVIDERS = ["gmail", "microsoft"] as const;
+export type ConnectedAccountProvider = (typeof CONNECTED_ACCOUNT_PROVIDERS)[number];
+
+/** Which index a connector's accounts are claimed in. Connectors not listed don't claim. */
+const PROVIDER_OF_CONNECTOR: Readonly<Record<string, ConnectedAccountProvider>> = { google: "gmail", outlook: "microsoft" };
+
+export function accountProviderFor(connectorId: string): ConnectedAccountProvider | null {
+  return Object.prototype.hasOwnProperty.call(PROVIDER_OF_CONNECTOR, connectorId) ? (PROVIDER_OF_CONNECTOR[connectorId] ?? null) : null;
+}
 
 const EntrySchema = z.object({
   tenantId: z.string().refine(isTenantId, "invalid tenant id"),
@@ -47,7 +56,7 @@ export type ClaimResult = { kind: "claimed"; fresh: boolean } | { kind: "taken" 
 export class ConnectedAccountIndex {
   constructor(
     private readonly kv: KV,
-    private readonly provider: ConnectedAccountProvider,
+    readonly provider: ConnectedAccountProvider,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -124,7 +133,7 @@ export async function takeOverIfOrphaned(index: ConnectedAccountIndex, accountId
   if (!entry || entry.tenantId === tenantId) return { kind: "taken" };
   if (entry.at !== undefined && nowMs - entry.at < ORPHAN_MIN_AGE_MS) return { kind: "taken" };
   if ((await check(entry.tenantId)) !== "lost") return { kind: "taken" };
-  console.warn("[accounts] taking over an orphaned ident:gmail claim");
+  console.warn(`[accounts] taking over an orphaned ident:${index.provider} claim`);
   await index.release(accountId, entry.tenantId);
   return index.claim(accountId, tenantId);
 }
