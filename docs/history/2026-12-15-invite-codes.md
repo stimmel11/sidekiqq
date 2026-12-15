@@ -1,0 +1,1 @@
+- 2026-12-15: Accounts A3 invites (`crew/invite-codes`): single-use invite codes in `g:invite` (hashed, TTL, 60-bit Crockford codes), `SIGNUP_MODE=invite|open` (fails closed to invite), owner-secret `POST`/`DELETE /api/invites`. Nothing consumes them until Google sign-in. 1445 brain tests.
