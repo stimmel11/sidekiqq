@@ -346,7 +346,7 @@ describe('"email this <dictated paragraph> to <contact>" through /api/ask', () =
   });
 
   it("tells the model how to handle dictation and a spoken 'send it'", () => {
-    const ctx = runtimeContext({ now: NOW, device: "glasses" });
+    const ctx = runtimeContext({ now: NOW, device: "glasses", profile: { name: "Stimmel", timezone: "America/Denver" } });
     expect(ctx).toContain("DICTATED EMAIL");
     expect(ctx).toContain("the body is the owner's own words");
     expect(ctx).toMatch(/"send it".*you cannot send/s);

@@ -737,8 +737,19 @@ Multi-tenant accounts (before any second customer):
   claim. Flows get the platform base as a third `complete` argument; without it a customer flow
   never takes over and refuses. Known narrow race: a tenant's own concurrent disconnect and
   reconnect can leave its connection without an entry until the next connect.
+  **A3 per-tenant profile, slice 1 done 2026-12-16 (`crew/tenant-profile`):** `lib/profile.ts`
+  (`<prefix>:settings:profile` → `{ name?, timezone?, updatedAt }`, `TenantDeps.profile`). Owner
+  defaults are `OWNER_NAME`/`OWNER_TIMEZONE` (legacy prefix, or a `t:` prefix that `g:owner` names);
+  every other tenant, and any tenant whose owner check can't be read, gets no name and `UTC`, never
+  the owner's values. Names are letters, spaces and `. ' ’ -` only (≤ 60, no newlines or control
+  characters) because they go into prompts; zones must be IANA names. `prompts/operating-system.md`
+  says `{{OWNER_NAME}}` (filled per tenant, "the owner" when unset, so the block stays cacheable per
+  tenant). `/api/ask` (runtime context, clock, zone-less tool dates), briefs and Top 5, the email scan
+  and calendar-invite read-backs read the profile (`resolve()`: a store failure gives that tenant's
+  defaults). No route sets it yet: sign-up and an Account screen will.
   Still to come in A3: the same for Microsoft (`g:ident:microsoft:`), Google sign-in, invite codes,
-  v2 sessions, per-tenant profile, session-auth pair-code, connector-request queue.
+  v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env readers),
+  session-auth pair-code, connector-request queue.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.

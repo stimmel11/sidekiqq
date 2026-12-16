@@ -45,6 +45,11 @@ export interface ToolContext {
   deps: Deps;
   now: Date;
   device: DeviceKind;
+  /**
+   * The tenant's time zone (profile) for zone-less dates the model passes. /api/ask always sets it;
+   * absent only in direct tool tests, where the owner's env zone is used.
+   */
+  timeZone?: string;
   actions: Action[];
   /**
    * Addresses the model has seen in this conversation (owner's words, history, tool results).
@@ -90,10 +95,12 @@ function tool<S extends ZodType>(spec: ToolSpec<S>): ToolSpec<S> {
 /** ISO date and time, optional offset (no offset = the owner's time zone). */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
 
+const tzOf = (ctx: ToolContext): string => ctx.timeZone ?? config.ownerTimezone();
+
 /** Owner-time ISO date-time → UTC ISO, or a ToolInputError naming the field. */
-function ownerDateTime(field: string, v: string): string {
+function ownerDateTime(field: string, v: string, timeZone: string): string {
   if (!ISO_DATETIME.test(v.trim())) throw new ToolInputError(`${field} must be an ISO date and time, e.g. 2026-10-20T15:00 (owner's time) or with an offset`);
-  const d = new Date(normalizeOwnerDate(v, { timeZone: config.ownerTimezone() }) ?? Number.NaN);
+  const d = new Date(normalizeOwnerDate(v, { timeZone }) ?? Number.NaN);
   if (Number.isNaN(d.getTime())) throw new ToolInputError(`${field} must be a valid date and time`);
   return d.toISOString();
 }
@@ -142,7 +149,7 @@ const listCalendarEvents = tool({
     const { now } = ctx;
     // Zone-less / date-only bounds are the owner's local day, not UTC (a UTC-midnight "2026-10-20"
     // would start at 6pm the previous evening in Denver).
-    const tz = config.ownerTimezone();
+    const tz = tzOf(ctx);
     const start = input.start ? normalizeOwnerDate(input.start, { timeZone: tz, dateOnly: "startOfDay" }) : undefined;
     const end = input.end ? normalizeOwnerDate(input.end, { timeZone: tz, dateOnly: "endOfDay" }) : undefined;
     const timeMin = input.start ? new Date(start ?? Number.NaN) : now;
@@ -219,7 +226,7 @@ const startVideoRoom = tool({
       if (!ISO_DATETIME.test(input.start.trim())) {
         throw new ToolInputError("start must be an ISO date and time, e.g. 2026-10-20T15:00 (owner's time) or with an offset");
       }
-      const d = new Date(normalizeOwnerDate(input.start, { timeZone: config.ownerTimezone() }) ?? Number.NaN);
+      const d = new Date(normalizeOwnerDate(input.start, { timeZone: tzOf(ctx) }) ?? Number.NaN);
       if (Number.isNaN(d.getTime())) throw new ToolInputError("start must be a valid date and time");
       if (d.getTime() < ctx.now.getTime() - 5 * 60_000) throw new ToolInputError("start is in the past; omit it for an instant room");
       if (d.getTime() > ctx.now.getTime() + 366 * 86_400_000) throw new ToolInputError("start is more than a year away");
@@ -459,7 +466,7 @@ const addCommitment = tool({
   description:
     "Record a commitment someone made (the owner or another person). If no explicit deadline was given, infer a reasonable dueAt and set dueInferred=true. Use confidence CONFIRMED only when the promise was explicit.",
   input: z.object({
-    who: z.string().trim().min(1).max(200).describe('Who made the promise, e.g. "Stimmel" or "Dana at ACME"'),
+    who: z.string().trim().min(1).max(200).describe('Who made the promise: the owner\'s name (runtime context "Owner:") when the owner promised, else e.g. "Dana at ACME"'),
     what: z.string().trim().min(1).max(1000),
     dueAt: isoish.optional(),
     dueInferred: z.boolean().default(false),
@@ -469,11 +476,14 @@ const addCommitment = tool({
     source: z.enum(["voice", "email", "meeting"]).default("voice"),
     sourceRef: optStr(300).describe("Gmail message/thread id when the commitment came from email"),
   }),
-  async run(input, { deps, actions }) {
+  async run(input, ctx) {
+    const { deps, actions } = ctx;
+    // Zone-less dates are the tenant's local time (profile); the repo leaves a UTC instant as is.
+    const dueAt = input.dueAt ? (normalizeOwnerDate(input.dueAt, { timeZone: tzOf(ctx), dateOnly: "endOfDay" }) ?? input.dueAt) : undefined;
     const { commitment, created } = await deps.repos.commitments.add({
       who: input.who,
       what: input.what,
-      ...(input.dueAt ? { dueAt: input.dueAt } : {}),
+      ...(dueAt ? { dueAt } : {}),
       dueInferred: input.dueInferred,
       ...(input.client ? { client: input.client } : {}),
       ...(input.project ? { project: input.project } : {}),
@@ -506,8 +516,12 @@ const updateCommitment = tool({
     notes: optStr(2000),
     confidence: ConfidenceSchema.optional(),
   }),
-  async run(input, { deps }) {
-    const { id, ...patch } = input;
+  async run(input, ctx) {
+    const { deps } = ctx;
+    const { id, ...rest } = input;
+    // Same zone rule as add_commitment; null still clears the date.
+    const patch =
+      typeof rest.dueAt === "string" ? { ...rest, dueAt: normalizeOwnerDate(rest.dueAt, { timeZone: tzOf(ctx), dateOnly: "endOfDay" }) ?? rest.dueAt } : rest;
     const updated = await deps.repos.commitments.update(id, patch);
     if (!updated) throw new ToolInputError(`No commitment with id ${id}`);
     await deps.repos.state.invalidateTop5();
@@ -595,9 +609,9 @@ const createCalendarInvite = tool({
   }),
   async run(input, ctx) {
     assertKnownRecipients(ctx, input.attendees, "No invite prepared.");
-    const start = ownerDateTime("start", input.start);
+    const start = ownerDateTime("start", input.start, tzOf(ctx));
     if (input.end && input.durationMin) throw new ToolInputError("Give end or durationMin, not both.");
-    const end = input.end ? ownerDateTime("end", input.end) : new Date(Date.parse(start) + (input.durationMin ?? 30) * 60_000).toISOString();
+    const end = input.end ? ownerDateTime("end", input.end, tzOf(ctx)) : new Date(Date.parse(start) + (input.durationMin ?? 30) * 60_000).toISOString();
     const created = await prepareCalendarInvite(
       ctx.deps,
       {

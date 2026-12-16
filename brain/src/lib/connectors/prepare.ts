@@ -1,5 +1,4 @@
 import type { Deps } from "../deps";
-import { config } from "../env";
 import { truncate } from "../util";
 import { CalendarInvitePrepareInput, OWNER_INITIATED, POLICY, type CalendarInvitePrepareIn, type PrepareOutput } from "./capabilities";
 import { connectorFor } from "./invoke";
@@ -118,7 +117,8 @@ export async function prepareCalendarInvite(deps: Deps, input: unknown, ctx: Con
   const when = { start: start.toISOString(), end: end.toISOString() };
   const rb = buildReadback(
     { kind: "calendar_invite", to: i.attendees, subject: i.title, when, ...(i.conference ? { conference: i.conference } : {}), ...(i.location ? { location: i.location } : {}) },
-    config.ownerTimezone(),
+    // The tenant's zone (owner: OWNER_TIMEZONE unless stored), so the read-back's times are theirs.
+    (await deps.profile.resolve()).timezone,
   );
   if (rb.length > READBACK_MAX_CHARS) await refuse(new ReadbackTooLongError(rb.length).message);
 
