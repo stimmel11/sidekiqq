@@ -741,12 +741,13 @@ Multi-tenant accounts (before any second customer):
   (`<prefix>:settings:profile` → `{ name?, timezone?, updatedAt }`, `TenantDeps.profile`). Owner
   defaults are `OWNER_NAME`/`OWNER_TIMEZONE` (legacy prefix, or a `t:` prefix that `g:owner` names);
   every other tenant, and any tenant whose owner check can't be read, gets no name and `UTC`, never
-  the owner's values. Names are letters, spaces and `. ' ’ -` only (≤ 60, no newlines or control
+  the owner's values. Names are letters, spaces and `. , ' ’ -` only (≤ 60, no newlines or control
   characters) because they go into prompts; zones must be IANA names. `prompts/operating-system.md`
   says `{{OWNER_NAME}}` (filled per tenant, "the owner" when unset, so the block stays cacheable per
   tenant). `/api/ask` (runtime context, clock, zone-less tool dates), briefs and Top 5, the email scan
   and calendar-invite read-backs read the profile (`resolve()`: a store failure gives that tenant's
-  defaults). No route sets it yet: sign-up and an Account screen will.
+  defaults). No route sets it yet: sign-up and an Account screen will. Before customers reach
+  `/api/transcribe`, the `TRANSCRIBE_VOCABULARY` default (which names the owner) must go per tenant.
   Still to come in A3: the same for Microsoft (`g:ident:microsoft:`), Google sign-in, invite codes,
   v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env readers),
   session-auth pair-code, connector-request queue.

@@ -45,11 +45,8 @@ export interface ToolContext {
   deps: Deps;
   now: Date;
   device: DeviceKind;
-  /**
-   * The tenant's time zone (profile) for zone-less dates the model passes. /api/ask always sets it;
-   * absent only in direct tool tests, where the owner's env zone is used.
-   */
-  timeZone?: string;
+  /** The tenant's time zone (profile) for zone-less dates the model passes. Required: never fall back to the owner's. */
+  timeZone: string;
   actions: Action[];
   /**
    * Addresses the model has seen in this conversation (owner's words, history, tool results).
@@ -95,7 +92,7 @@ function tool<S extends ZodType>(spec: ToolSpec<S>): ToolSpec<S> {
 /** ISO date and time, optional offset (no offset = the owner's time zone). */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
 
-const tzOf = (ctx: ToolContext): string => ctx.timeZone ?? config.ownerTimezone();
+const tzOf = (ctx: ToolContext): string => ctx.timeZone;
 
 /** Owner-time ISO date-time → UTC ISO, or a ToolInputError naming the field. */
 function ownerDateTime(field: string, v: string, timeZone: string): string {

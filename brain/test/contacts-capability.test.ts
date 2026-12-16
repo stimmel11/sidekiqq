@@ -38,7 +38,7 @@ function setup(opts: { googleConnected?: boolean } = {}): TestDeps {
 }
 
 function toolCtx(deps: TestDeps): ToolContext {
-  return { deps, now: NOW, device: "watch", actions: [] };
+  return { deps, now: NOW, device: "watch", timeZone: "America/Denver", actions: [] };
 }
 
 describe("contacts.lookup capability", () => {

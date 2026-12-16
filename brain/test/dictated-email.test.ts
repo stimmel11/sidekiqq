@@ -122,7 +122,7 @@ describe("recipient provenance helpers", () => {
 });
 
 describe("create_email_draft recipient guard", () => {
-  const ctx = (deps: TestDeps, known?: KnownAddresses): ToolContext => ({ deps, now: NOW, device: "phone", actions: [], ...(known ? { knownAddresses: known } : {}) });
+  const ctx = (deps: TestDeps, known?: KnownAddresses): ToolContext => ({ deps, now: NOW, device: "phone", timeZone: "America/Denver", actions: [], ...(known ? { knownAddresses: known } : {}) });
 
   it("rejects unseen to/cc addresses before anything reaches Gmail", async () => {
     const deps = makeDeps({ now: NOW });

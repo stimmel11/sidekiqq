@@ -172,7 +172,7 @@ describe("start_reachy via /api/ask", () => {
   it("refuses outside an owner request", async () => {
     const deps = makeDeps({ now: NOW });
     await pairDevice(deps, "phone");
-    const r = await executeTool("start_reachy", {}, { deps, now: NOW, device: "watch", actions: [] });
+    const r = await executeTool("start_reachy", {}, { deps, now: NOW, device: "watch", timeZone: "America/Denver", actions: [] });
     expect(r).toMatchObject({ isError: true });
     expect(r.content).toMatch(/only be started from an owner request/);
   });

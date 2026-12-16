@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Deps } from "../deps";
-import type { TenantProfile } from "../profile";
+import { isOwnWho, type TenantProfile } from "../profile";
 import { GoogleNotConnectedError } from "../google/auth";
 import { ConnectionUnusableError } from "../connectors/types";
 import type { CalendarEvent } from "../google/workspace";
@@ -93,7 +93,7 @@ async function snapshot(deps: Deps, kind: BriefKind): Promise<Snapshot> {
 // Deterministic Top-5 (also the fallback and the candidate list for the model)
 // ---------------------------------------------------------------------------------------
 
-type RankInput = Pick<Snapshot, "now" | "openCommitments" | "followups" | "pendingDrafts"> & { profile?: Pick<TenantProfile, "name"> };
+type RankInput = Pick<Snapshot, "now" | "openCommitments" | "followups" | "pendingDrafts"> & { profile: Pick<TenantProfile, "name"> };
 
 export function rankTop5(s: RankInput): TopItem[] {
   return rankCandidates(s, 5);
@@ -102,7 +102,6 @@ export function rankTop5(s: RankInput): TopItem[] {
 /** Score every open item; highest first. */
 export function rankCandidates(s: RankInput, limit: number): TopItem[] {
   const now = s.now.getTime();
-  const ownName = s.profile?.name?.toLowerCase() ?? null;
   const candidates: (TopItem & { score: number })[] = [];
   for (const c of s.openCommitments) {
     const due = c.dueAt ? Date.parse(c.dueAt) : undefined;
@@ -111,7 +110,7 @@ export function rankCandidates(s: RankInput, limit: number): TopItem[] {
     const importance = overdue ? "HIGH" : soon ? "HIGH" : due !== undefined ? "MEDIUM" : "LOW";
     candidates.push({
       id: c.id,
-      title: truncate(`${ownName !== null && c.who.toLowerCase() === ownName ? "" : `${c.who}: `}${c.what}`, 120),
+      title: truncate(`${isOwnWho(c.who, s.profile.name) ? "" : `${c.who}: `}${c.what}`, 120),
       why: overdue
         ? `Overdue${c.dueInferred ? " (inferred due date)" : ""}${c.client ? ` for ${c.client}` : ""}`
         : soon

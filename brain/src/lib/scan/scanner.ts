@@ -8,6 +8,7 @@ import { readEmail } from "../connectors/invoke";
 import { structuredCall } from "../assistant/llm";
 import { deliverAlert } from "../push/alerts";
 import { formatNow, systemBlocks } from "../assistant/prompt";
+import { isOwnWho, UNNAMED_OWN_WHO } from "../profile";
 import type { Importance } from "../models";
 import { localDay, mapLimit, truncate } from "../util";
 import { ExtractionToolSchema, parseExtraction, type Extraction } from "./extract";
@@ -32,7 +33,7 @@ function extractionPrompt(msg: EmailMessage, ownerEmail: string | undefined, own
   const direction = ownerEmail && msg.from.toLowerCase().includes(ownerEmail.toLowerCase()) ? "SENT BY THE OWNER" : "RECEIVED";
   return [
     `Analyse this email (${direction}) for the owner's executive-assistant records.`,
-    ownerEmail ? `The owner's address is ${ownerEmail}; promises written by the owner have who="${ownerName ?? "owner"}".` : "",
+    ownerEmail ? `The owner's address is ${ownerEmail}; promises written by the owner have who="${ownerName ?? UNNAMED_OWN_WHO}".` : "",
     "Rules: extract only what the email supports. Label every commitment/decision CONFIRMED, LIKELY or INFERRED.",
     "If a commitment has no explicit deadline, infer a reasonable ISO date and set dueInferred=true.",
     "Newsletters, receipts and automated notifications are FYI or LOW with no commitments.",
@@ -209,7 +210,7 @@ export async function runScan(deps: Deps): Promise<ScanResult> {
     // Owner-local day, so the once-a-day reminder rolls over at Denver midnight, not 5-6pm (UTC midnight).
     const day = localDay(started, profile.timezone);
     if (!(await deps.repos.state.claimAlert(`overdue:${c.id}:${day}`, 60 * 60 * 26))) continue;
-    const isOwner = profile.name !== null ? c.who.toLowerCase().includes(profile.name.toLowerCase()) : c.who.trim().toLowerCase() === "owner";
+    const isOwner = isOwnWho(c.who, profile.name);
     result.overdueAlerts += await pushToAll(
       deps,
       isOwner ? "Overdue: your commitment" : `Overdue: ${truncate(c.who, 40)}`,

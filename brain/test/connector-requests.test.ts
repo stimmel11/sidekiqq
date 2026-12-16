@@ -18,7 +18,7 @@ function setup(): TestDeps {
   return deps;
 }
 
-const ctx = (deps: TestDeps): ToolContext => ({ deps, now: NOW, device: "watch", actions: [] });
+const ctx = (deps: TestDeps): ToolContext => ({ deps, now: NOW, device: "watch", timeZone: "America/Denver", actions: [] });
 const spotify = { service: "Spotify", purpose: "Queue music while I drive.", category: "other" as const };
 
 describe("serviceKey / builtInFor", () => {

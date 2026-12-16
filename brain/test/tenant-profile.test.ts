@@ -9,6 +9,8 @@ import {
   CUSTOMER_DEFAULT_TIMEZONE,
   normalizeProfileName,
   normalizeTimeZone,
+  isOwnWho,
+  ownerProfileDefaults,
   ProfileInputError,
   ProfileStore,
   profileDefaultsKind,
@@ -159,7 +161,7 @@ describe("prompts use the tenant profile", () => {
     expect(ctx).toContain("Owner: Dana Kim.");
     expect(ctx).toContain("owner time zone Asia/Tokyo");
     expect(ctx).toMatch(/Saturday, October 17, 2026 at 12:00 AM GMT\+9/);
-    expect(runtimeContext({ now: NOW, device: "web", profile: { name: null, timezone: "UTC" } })).toContain("Owner: name not set.");
+    expect(runtimeContext({ now: NOW, device: "web", profile: { name: null, timezone: "UTC" } })).toContain('Owner: name not set (write "owner" in who fields');
   });
 
   it("/api/ask from a customer's device prompts with the customer's profile, never the owner's", async () => {
@@ -177,7 +179,7 @@ describe("prompts use the tenant profile", () => {
     expect(res.status).toBe(200);
     let sys = (llm.calls[0]!.system as { text: string }[]).map((b) => b.text).join("\n");
     expect(sys).toContain("You are SideKiqq, the owner's AI Executive Assistant");
-    expect(sys).toContain("Owner: name not set.");
+    expect(sys).toContain('Owner: name not set (write "owner" in who fields');
     expect(sys).toContain("owner time zone UTC");
     expect(sys).not.toMatch(/Pat Owner|Stimmel|Denver|\{\{/);
 
@@ -189,6 +191,22 @@ describe("prompts use the tenant profile", () => {
     expect(sys).toContain("Owner: Dana Kim.");
     expect(sys).toContain("owner time zone Asia/Tokyo");
     expect(sys).not.toMatch(/Pat Owner|Stimmel|Denver|\{\{/);
+  });
+
+  it("/api/ask hands the customer's zone to tools: a date-only due date ends that day in Tokyo", async () => {
+    const llm = new ScriptedLLM([
+      () => msg([toolUse("add_commitment", { who: "Dana Kim", what: "Send pricing", dueAt: "2026-10-20", dueInferred: false, confidence: "CONFIRMED" })]),
+      () => msg([toolUse("respond", { reply: "Logged.", spoken: "Logged." })]),
+    ]);
+    const deps = makeDeps({ llm, now: NOW });
+    setDeps(deps);
+    const cdeps = customerTenantDeps(deps, await deps.tenants.createCustomerTenant());
+    await cdeps.profile.set({ name: "Dana Kim", timezone: "Asia/Tokyo" });
+    const { token } = await cdeps.repos.devices.create("watch");
+    expect((await ask(req("POST", "/api/ask", { token, body: { text: "I'll send pricing by the 20th", device: "watch" } }), NO_PARAMS)).status).toBe(200);
+    const [c] = await cdeps.repos.commitments.list("all");
+    expect(c!.dueAt).toBe("2026-10-20T14:59:00.000Z");
+    expect(await deps.repos.commitments.list("all")).toEqual([]);
   });
 
   it("the owner's /api/ask is unchanged: env name and zone", async () => {
@@ -231,6 +249,31 @@ describe("tools read zone-less dates in the profile's zone", () => {
   });
 });
 
+describe("isOwnWho", () => {
+  it("matches the profile name as a whole word, case-insensitive, or exactly owner when unnamed", () => {
+    expect(isOwnWho("Dana Kim", "Dana Kim")).toBe(true);
+    expect(isOwnWho("dana kim (ACME call)", "Dana Kim")).toBe(true);
+    expect(isOwnWho("Alice", "Al")).toBe(false);
+    expect(isOwnWho("Dale", "Al")).toBe(false);
+    expect(isOwnWho("Al", "Al")).toBe(true);
+    expect(isOwnWho("Mr. Smith, Jr.", "Smith, Jr.")).toBe(true);
+    expect(isOwnWho(" Owner ", null)).toBe(true);
+    expect(isOwnWho("business owner", null)).toBe(false);
+    expect(isOwnWho("owner", "Dana")).toBe(false);
+  });
+
+  it("a bad OWNER_NAME is logged once and falls back", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    process.env.OWNER_NAME = "Chris & Co";
+    expect(ownerProfileDefaults().name).toBe("Stimmel");
+    ownerProfileDefaults();
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("OWNER_NAME")).length).toBeLessThanOrEqual(1);
+    warn.mockRestore();
+    process.env.OWNER_NAME = "Smith, Jr.";
+    expect(ownerProfileDefaults().name).toBe("Smith, Jr.");
+  });
+});
+
 describe("scan and brief", () => {
   it("parseExtraction pins date-only due dates in the given zone and still passes each commitment alone", () => {
     const x = parseExtraction({ commitments: [{ who: "Dana", what: "a", dueAt: "2026-10-20" }, { who: "Lee", what: "b", dueAt: "2026-10-21" }] }, "Asia/Tokyo");
@@ -244,5 +287,7 @@ describe("scan and brief", () => {
     const titles = rankTop5({ ...base, profile: { name: "Dana Kim" } }).map((t) => t.title).sort();
     expect(titles).toEqual(["Lee: Send pricing", "Send pricing"]);
     expect(rankTop5({ ...base, profile: { name: null } }).map((t) => t.title).sort()).toEqual(["Dana Kim: Send pricing", "Lee: Send pricing"]);
+    // Unnamed customer: the model writes who="owner", which counts as their own.
+    expect(rankTop5({ ...base, openCommitments: [c("owner")], profile: { name: null } }).map((t) => t.title)).toEqual(["Send pricing"]);
   });
 });

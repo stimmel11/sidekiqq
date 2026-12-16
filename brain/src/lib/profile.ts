@@ -12,7 +12,7 @@ import { isCustomerTenantPrefix } from "./platform/keys";
  *                        can't be proven that a tenant is the owner, it gets the customer defaults.
  *
  * The name goes into the system prompt (`{{OWNER_NAME}}` in prompts/operating-system.md and the
- * runtime context), so it is restricted to letters, spaces and `. ' ’ -` (no braces, newlines or
+ * runtime context), so it is restricted to letters, spaces and `. , ' ’ -` (no braces, newlines or
  * markup, no newlines or control characters) and 60 characters. The time zone must be an IANA name the runtime knows.
  */
 
@@ -28,7 +28,7 @@ export type ProfileDefaultsKind = "owner" | "customer";
 export const CUSTOMER_DEFAULT_TIMEZONE = "UTC";
 export const PROFILE_NAME_MAX = 60;
 
-const NAME_RE = /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u;
+const NAME_RE = /^\p{L}[\p{L}\p{M} .,'’-]*$/u;
 const TZ_SHAPE = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/;
 
 export class ProfileInputError extends Error {
@@ -63,12 +63,32 @@ export function normalizeTimeZone(v: unknown): string | null {
   }
 }
 
-/** The env-wide owner values, checked like stored ones (a bad env value falls back to the built-in default). */
+let warnedEnv = false;
+
+/** The env-wide owner values, checked like stored ones (a bad env value falls back to the built-in default, logged once). */
 export function ownerProfileDefaults(): TenantProfile {
-  return {
-    name: normalizeProfileName(config.ownerName()) ?? "Stimmel",
-    timezone: normalizeTimeZone(config.ownerTimezone()) ?? "America/Denver",
-  };
+  const name = normalizeProfileName(config.ownerName());
+  const timezone = normalizeTimeZone(config.ownerTimezone());
+  if ((!name || !timezone) && !warnedEnv) {
+    warnedEnv = true;
+    console.warn(`[profile] ${!name ? "OWNER_NAME" : "OWNER_TIMEZONE"} is not usable (names: letters, spaces, . , ' -; zones: IANA); using the built-in default`);
+  }
+  return { name: name ?? "Stimmel", timezone: timezone ?? "America/Denver" };
+}
+
+/** What the model writes as `who` for the account holder when the profile has no name. */
+export const UNNAMED_OWN_WHO = "owner";
+
+/**
+ * Whether a commitment's `who` is the account holder: the profile name as a whole word
+ * (case-insensitive, so "Dana Kim (ACME call)" counts but "Al" doesn't match "Alice"), or exactly
+ * `owner` when no name is set.
+ */
+export function isOwnWho(who: string, name: string | null): boolean {
+  const w = who.trim().toLowerCase();
+  if (name === null) return w === UNNAMED_OWN_WHO;
+  const n = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}\\p{M}])${n}($|[^\\p{L}\\p{M}])`, "u").test(w);
 }
 
 export function customerProfileDefaults(): TenantProfile {
@@ -159,7 +179,7 @@ export class ProfileStore {
     const next: Partial<TenantProfile> = {};
     if (patch.name !== undefined) {
       const name = normalizeProfileName(patch.name);
-      if (!name) throw new ProfileInputError(`name must be 1–${PROFILE_NAME_MAX} letters, spaces or . ' -`, "name");
+      if (!name) throw new ProfileInputError(`name must be 1–${PROFILE_NAME_MAX} letters, spaces or . , ' -`, "name");
       next.name = name;
     }
     if (patch.timezone !== undefined) {

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { DeviceKind } from "../models";
+import { UNNAMED_OWN_WHO } from "../profile";
 
 /**
  * The EA operating system lives in prompts/operating-system.md and is loaded at runtime. Its only
@@ -99,7 +100,7 @@ export function runtimeContext(opts: { now: Date; device: DeviceKind; profile: P
   const { name, timezone } = opts.profile;
   return [
     `Current time: ${formatNow(opts.now, timezone)}.`,
-    `Owner: ${name ?? "name not set"}.`,
+    name ? `Owner: ${name}.` : `Owner: name not set (write "${UNNAMED_OWN_WHO}" in who fields for the owner's own promises).`,
     `Device for this request: ${opts.device}.`,
     "",
     ASK_PROTOCOL,

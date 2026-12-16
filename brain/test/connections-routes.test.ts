@@ -343,7 +343,7 @@ describe("search_email rename", () => {
     expect(names).not.toContain("search_gmail");
     expect(TOOL_ALIASES).toEqual({ search_gmail: "search_email" });
     const deps = makeDeps();
-    const ctx = { deps, now: new Date("2026-10-16T15:00:00Z"), device: "watch" as const, actions: [] };
+    const ctx = { deps, now: new Date("2026-10-16T15:00:00Z"), device: "watch" as const, timeZone: "America/Denver", actions: [] };
     const viaAlias = await executeTool("search_gmail", { query: "from:dana" }, ctx);
     const viaNew = await executeTool("search_email", { query: "from:dana" }, ctx);
     expect(viaAlias.isError).toBe(false);
