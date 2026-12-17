@@ -1,7 +1,9 @@
 import { issueOAuthState } from "../../platform/connect-legs";
 import type { Deps } from "../../deps";
 import { pkcePair } from "../../crypto";
+import { accountIdFor } from "../../platform/connected-accounts";
 import { accountAllowlist, isAllowedAccount } from "../allowed-account";
+import { claimConnectedAccount, isOwnersAllowlistedMailbox, releaseConnectedAccount } from "../account-claims";
 import type { ConnectResult, OAuthFlow } from "../oauth";
 import { MicrosoftAuthError, OUTLOOK_CONNECTOR_ID } from "./auth";
 
@@ -19,6 +21,11 @@ import { MicrosoftAuthError, OUTLOOK_CONNECTOR_ID } from "./auth";
  * tenant, any other mailbox is refused and nothing is saved; customer tenants aren't bound by
  * it (A3-i, `lib/connectors/allowed-account.ts`). The account label comes from Graph `/me` (User.Read).
  *
+ * One Microsoft account per tenant (A3-iii, `lib/connectors/account-claims.ts`): the callback reads
+ * the account's stable Graph user `id` from `/me` with the fresh access token, claims
+ * `g:ident:microsoft:<sha256(id)>` before saving, and stores only the hash on the connection
+ * (`accountId`). No usable id → `failed`, nothing saved. Same rules as Google's A3-ii.
+ *
  * No `revoke`: Microsoft has no OAuth token revocation endpoint. Disconnect deletes the stored token
  * (a cached access token then stops working: `MicrosoftAuth` re-checks the record on every use); the
  * owner removes the app's consent in their Microsoft account if they want the grant gone too.
@@ -33,7 +40,7 @@ export const outlookOAuth: OAuthFlow = {
     return auth.authorizeUrl({ state, codeChallenge: pkce.challenge });
   },
 
-  async complete(deps: Deps, query: URLSearchParams): Promise<ConnectResult> {
+  async complete(deps: Deps, query: URLSearchParams, base: Deps = deps): Promise<ConnectResult> {
     const error = query.get("error");
     if (error) {
       // Only the owner saying no is "cancelled". consent_required (a work tenant needing admin
@@ -57,20 +64,36 @@ export const outlookOAuth: OAuthFlow = {
       // before talking to Microsoft, without naming the owner's address.
       const guard = await accountAllowlist(deps, "MICROSOFT_ALLOWED_EMAIL");
       if (guard.kind === "unsure") return { code: "failed" };
-      const allowed = guard.kind === "owner" ? guard.allowed : undefined;
       const t = await auth.exchangeCode(code, codeVerifier);
-      let account: string | undefined;
+      // A3-iii: we must know which account signed in (its stable id) before anything is saved.
+      const who = await auth.readIdentity(t.accessToken);
+      if (!who.id) {
+        console.error("[outlook] callback: Graph /me returned no usable user id; refusing the connect");
+        return { code: "failed" };
+      }
+      const accountId = accountIdFor(who.id);
+      const account = who.email;
+      if (guard.kind === "owner" && !isAllowedAccount(account, guard.allowed)) {
+        return { code: "wrong_account", detail: `This SideKiqq brain only accepts ${guard.allowed}.` };
+      }
+      // The owner's own mailbox is never attachable to a customer, even before the owner has claimed it.
+      if (isOwnersAllowlistedMailbox(deps, guard, "MICROSOFT_ALLOWED_EMAIL", account)) return { code: "account_taken" };
+
+      // Unreadable previous record: its old claim isn't released here; takeover recovers it later
+      // (this tenant's connection then names another account).
+      const previous = await deps.connections.load(OUTLOOK_CONNECTOR_ID).catch(() => null);
+      const claim = await claimConnectedAccount(deps, base, OUTLOOK_CONNECTOR_ID, accountId, account);
+      if (claim.kind === "account_taken" || claim.kind === "failed") return { code: claim.kind };
       try {
-        account = await auth.readAccount(t.accessToken);
+        await auth.saveConnection(t, deps.clock().toISOString(), account, accountId);
       } catch (err) {
-        // Without an allow-list the label is cosmetic; with one we must know who signed in.
-        if (allowed) throw err;
-        console.warn("[outlook] could not read the account address", (err as Error)?.name);
+        if (claim.kind === "claimed" && claim.fresh) await releaseConnectedAccount(deps, OUTLOOK_CONNECTOR_ID, accountId);
+        throw err;
       }
-      if (allowed && !isAllowedAccount(account, allowed)) {
-        return { code: "wrong_account", detail: `This SideKiqq brain only accepts ${allowed}.` };
+      // Switched to another Microsoft account: let go of the old one (best effort).
+      if (claim.kind === "claimed" && previous?.accountId && previous.accountId !== accountId) {
+        await releaseConnectedAccount(deps, OUTLOOK_CONNECTOR_ID, previous.accountId);
       }
-      await auth.saveConnection(t, deps.clock().toISOString(), account);
       return account ? { code: "connected", account } : { code: "connected" };
     } catch (err) {
       // MicrosoftAuthError messages carry the HTTP status and error code only, never the body or tokens.

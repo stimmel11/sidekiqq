@@ -163,14 +163,24 @@ export class MicrosoftAuth implements OutlookTokenSource {
     return { accessToken: t.accessToken, refreshToken: t.refreshToken, scopes: t.scopes, expiresInSec: t.expiresInSec };
   }
 
-  /** Callback step 2: store the refresh token. A reconnect keeps the owner's capability switches. */
-  async saveConnection(t: { accessToken: string; refreshToken: string; scopes: string[]; expiresInSec: number }, connectedAt: string, account?: string): Promise<StoredConnection> {
+  /**
+   * Callback step 2: store the refresh token. A reconnect keeps the owner's capability switches.
+   * `accountId` is the hashed Graph user id (A3-iii), stored so the account index can be checked
+   * and released later.
+   */
+  async saveConnection(
+    t: { accessToken: string; refreshToken: string; scopes: string[]; expiresInSec: number },
+    connectedAt: string,
+    account?: string,
+    accountId?: string,
+  ): Promise<StoredConnection> {
     this.generation++;
     const previous = await this.connections.load(OUTLOOK_CONNECTOR_ID).catch(() => null);
     const saved = await this.connections.save(OUTLOOK_CONNECTOR_ID, {
       secret: t.refreshToken,
       secretKind: "refresh_token",
       ...(account ? { account } : {}),
+      ...(accountId ? { accountId } : {}),
       grantedScopes: t.scopes,
       connectedAt,
       ...(previous?.enabled ? { enabled: previous.enabled } : {}),
@@ -180,10 +190,10 @@ export class MicrosoftAuth implements OutlookTokenSource {
     return saved;
   }
 
-  /** The mailbox address for a fresh access token (Graph `/me`, User.Read), through the read-only mail module. */
-  async readAccount(accessToken: string): Promise<string | undefined> {
+  /** Who a fresh access token belongs to (Graph `/me`, User.Read: stable id + address), through the read-only mail module. */
+  async readIdentity(accessToken: string): Promise<{ id?: string; email?: string }> {
     const mail = new OutlookMail({ accessToken: async () => accessToken }, { fetch: (url, init) => this.fetchFn(url, init) });
-    return (await mail.account()).email;
+    return mail.identity();
   }
 
   /** A valid Graph access token. Concurrent callers in this instance share one refresh. */
