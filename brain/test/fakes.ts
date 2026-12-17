@@ -6,6 +6,7 @@ import type { KV } from "@/lib/kv";
 import type { DeviceKind } from "@/lib/models";
 import { createRepos } from "@/lib/repos";
 import type { Deps } from "@/lib/deps";
+import { ConnectorRequestQueue } from "@/lib/platform/connector-requests";
 import { TenantRegistry } from "@/lib/platform/tenants";
 import { GoogleTokenStore } from "@/lib/google/auth";
 import { ConnectionStore } from "@/lib/connectors/store";
@@ -292,6 +293,7 @@ export function makeDeps(
   let now = opts.now ?? new Date("2026-10-16T15:00:00Z");
   const clock = () => now;
   const kv = new MemoryKV(() => now.getTime());
+  const tenants = new TenantRegistry(kv, clock);
   const repos = createRepos(kv, { prefix: "t", clock, conversationTtlSeconds: 3600, conversationMaxMessages: 20 });
   const key = randomBytes(32);
   const connections = new ConnectionStore(kv, "t", () => ({ current: key }));
@@ -327,7 +329,8 @@ export function makeDeps(
     repos,
     clock,
     tenant: { id: null, prefix: "t" },
-    tenants: new TenantRegistry(kv, clock),
+    tenants,
+    connectorRequests: new ConnectorRequestQueue(kv, tenants, clock),
     llm: () => {
       if (!opts.llm) throw new Error("no LLM configured for this test");
       return opts.llm;

@@ -600,6 +600,23 @@ export const ConnectorRequestSchema = z.object({
 });
 export type ConnectorRequest = z.infer<typeof ConnectorRequestSchema>;
 
+/**
+ * A row in the platform queue `g:connreq` (docs/WEBAPP.md §3.3): the request plus who asked, as
+ * `sha256(tenantId)` only (`null` for an owner row whose tenant id wasn't known). `fromOwner` marks
+ * the owner's own requests. No other tenant data is stored with a row.
+ */
+export const QueuedConnectorRequestSchema = ConnectorRequestSchema.extend({
+  tenant: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+  fromOwner: z.boolean(),
+});
+export type QueuedConnectorRequest = z.infer<typeof QueuedConnectorRequestSchema>;
+
+/** What a customer may see of its own requests: no owner note, PR link, tenant hash or source. */
+export type CustomerConnectorRequest = Pick<
+  ConnectorRequest,
+  "id" | "service" | "purpose" | "category" | "status" | "requestCount" | "createdAt" | "updatedAt"
+>;
+
 export const CreateConnectorRequestSchema = z.object({
   service: ConnectorServiceNameSchema,
   purpose: ConnectorPurposeSchema,

@@ -49,10 +49,14 @@ export const CONNECTOR_REQUEST_TRANSITIONS: Record<ConnectorRequestStatus, reado
   declined: ["new", "accepted"],
 };
 
-/** Open requests kept at once; past this the owner should decline or finish some first. */
+/** The owner's own open requests; past this the owner should decline or finish some first. */
 export const MAX_OPEN_CONNECTOR_REQUESTS = 50;
+/** One customer tenant's open requests. */
+export const MAX_OPEN_CUSTOMER_CONNECTOR_REQUESTS = 10;
+/** Open requests in the whole platform queue (`g:connreq`), all tenants together. */
+export const MAX_OPEN_QUEUED_CONNECTOR_REQUESTS = 500;
 
-export type ConnectorRequestErrorCode = "not_found" | "too_many_open" | "needs_pr_url" | "already_open" | "bad_transition" | "invalid";
+export type ConnectorRequestErrorCode = "not_found" | "too_many_open" | "needs_pr_url" | "already_open" | "bad_transition" | "invalid" | "queue_full";
 
 /** An HttpError, so owner routes return it as-is. */
 export class ConnectorRequestError extends HttpError {

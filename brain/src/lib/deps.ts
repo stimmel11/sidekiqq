@@ -1,6 +1,7 @@
 import { config } from "./env";
 import { legacyOwnerPrefix } from "./platform/keys";
 import { TenantRegistry } from "./platform/tenants";
+import { ConnectorRequestQueue } from "./platform/connector-requests";
 import { tenantPrefixLookup } from "./platform/push-targets";
 import { keyRingFromEnv } from "./crypto";
 import { UpstashKV, type KV } from "./kv";
@@ -59,6 +60,8 @@ export interface PlatformDeps {
   tts(): SpeechSynthesizer;
   /** Platform tenant records (`g:tenant:*`, `g:owner`, `g:tenants`). */
   tenants: TenantRegistry;
+  /** Every tenant's "request a connector" asks (`g:connreq`): request text + sha256(tenantId) only. */
+  connectorRequests: ConnectorRequestQueue;
 }
 
 /**
@@ -107,6 +110,7 @@ export function buildPlatformDeps(kv: KV, clock: () => Date = () => new Date()):
   let llm: LLM | null = null;
   let push: PushSender | null = null;
   let webPush: WebPushSender | null = null;
+  const tenants = new TenantRegistry(kv, clock);
   return {
     kv,
     clock,
@@ -115,7 +119,8 @@ export function buildPlatformDeps(kv: KV, clock: () => Date = () => new Date()):
     webPush: () => (webPush ??= webPushSenderFromEnv()),
     transcriber: () => transcriberFromEnv(),
     tts: () => speechSynthesizerFromEnv(),
-    tenants: new TenantRegistry(kv, clock),
+    tenants,
+    connectorRequests: new ConnectorRequestQueue(kv, tenants, clock),
   };
 }
 

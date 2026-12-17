@@ -115,6 +115,7 @@ other than the owner signs in.
 | `g:oauth:<sha256(state)>` / `g:ticket:<sha256(ticket)>` | `{ tenantId, connectorId }`, TTL, single use | Unauthenticated OAuth legs (§3.4) |
 | `g:push:<sha256(endpoint)>` / `g:fcm:<sha256(token)>` | `{ tenantId, deviceId }` | One push target belongs to one device in one tenant (§5) |
 | `g:tenants` | hash of tenantId → `{ prefix, googleConnected }` | Cron fan-out (§3.8) |
+| `g:connreq` | hash of request id → request text + `sha256(tenantId)` + `fromOwner` | Platform connector-request queue (§3.3) |
 | `g:rl:*` | counters | Per-IP limits (login, pairing) |
 
   The tenant record lists its own prefix, so a tenant can be moved by changing one field.
@@ -775,9 +776,20 @@ Multi-tenant accounts (before any second customer):
   and calendar-invite read-backs read the profile (`resolve()`: a store failure gives that tenant's
   defaults). No route sets it yet: sign-up and an Account screen will. Before customers reach
   `/api/transcribe`, the `TRANSCRIBE_VOCABULARY` default (which names the owner) must go per tenant.
+  **A3 connector-request queue done 2026-12-17 (`crew/connreq-queue`):**
+  `lib/platform/connector-requests.ts` (`ConnectorRequestQueue` on `PlatformDeps.connectorRequests`).
+  Every tenant's `request_connector` asks and the owner's `POST /api/connector-requests` go to
+  `g:connreq` (row = request + `tenant: sha256(tenantId) | null` + `fromOwner`); the per-tenant
+  `ConnectorRequestsRepo` is gone. Owner = the legacy scope, the legacy prefix, or the tenant
+  `g:owner` names; an unreadable `g:owner` labels a tenant a customer (its own hash, nothing
+  leaks). De-dup and reopen checks are per requester. Caps: owner 50 open, customer 10, queue 500
+  (`queue_full`, no count in the message). `listForTenant` gives a customer its own rows without
+  note, PR link, hash or source (no customer route until sessions). The owner's legacy
+  `<root>:connector_requests` rows are copied in once (ids kept, `g:connreq:imported` marker,
+  60 s `import-lock`); the old hash stays for rollback and is no longer written.
   Still to come in A3: Google sign-in,
   v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env readers),
-  session-auth pair-code, connector-request queue.
+  session-auth pair-code.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.
