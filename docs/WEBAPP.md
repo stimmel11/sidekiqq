@@ -111,7 +111,7 @@ other than the owner signs in.
 | `g:devtok:<sha256(token)>` | `{ tenantId, deviceId }` | Device-token lookup (replaces the per-prefix `devtok`) |
 | `g:sess:<sha256(sessionId)>` | `{ tenantId, deviceId, createdAt, lastSeenAt }` | Web sessions (§4.1) |
 | `g:pair:<sha256(code)>` | `{ tenantId, label }`, TTL | Pairing code → tenant |
-| `g:invite:<sha256(code)>` | `{ createdAt }`, TTL, single use | Invite-only sign-up (§3.3) |
+| `g:invite:<sha256(code)>` | `{ createdAt, expiresAt, note }`, TTL, single use | Invite-only sign-up (§3.3) |
 | `g:oauth:<sha256(state)>` / `g:ticket:<sha256(ticket)>` | `{ tenantId, connectorId }`, TTL, single use | Unauthenticated OAuth legs (§3.4) |
 | `g:push:<sha256(endpoint)>` / `g:fcm:<sha256(token)>` | `{ tenantId, deviceId }` | One push target belongs to one device in one tenant (§5) |
 | `g:tenants` | hash of tenantId → `{ prefix, googleConnected }` | Cron fan-out (§3.8) |
@@ -753,6 +753,17 @@ Multi-tenant accounts (before any second customer):
   disconnect releases right after deleting the token. The Outlook address (`mail`/UPN) is not
   verified (an Entra admin can set it), so it is only a label and a refusal signal; nothing is
   ever granted on it.
+  **A3 invites done 2026-12-15 (`crew/invite-codes`):** `lib/platform/invites.ts`
+  (`g:invite:<sha256(code)>` → `{ createdAt, expiresAt, note }`, TTL 1–30 days, default 7, SET NX,
+  single use by GETDEL; an unreadable or past-`expiresAt` entry admits nobody and is destroyed;
+  redeem limit per IP at `g:rl:invite:<sha256(ip)>`). Codes are 12 Crockford base32 characters
+  (60 bits) shown as `XXXX-XXXX-XXXX`; entry ignores case, spaces and dashes and reads O/I/L as
+  0/1/1. `signupMode()` reads `SIGNUP_MODE`: only `open` opens sign-up, anything else is `invite`.
+  Owner-secret `POST /api/invites` mints (with an optional owner-only note, never customer personal
+  data) and `DELETE` revokes. `INVITE_REDEEM_MAX_ATTEMPTS` (10 per 15 min) is for the sign-in slice
+  to enforce; it must also handle callers with no IP header sharing one bucket. A code names
+  no tenant; sign-in will consume it right before creating the tenant (a failed create burns the
+  code; the owner mints another). There is no listing, by design. Nothing consumes codes yet.
   **A3 per-tenant profile, slice 1 done 2026-12-16 (`crew/tenant-profile`):** `lib/profile.ts`
   (`<prefix>:settings:profile` → `{ name?, timezone?, updatedAt }`, `TenantDeps.profile`). Owner
   defaults are `OWNER_NAME`/`OWNER_TIMEZONE` (legacy prefix, or a `t:` prefix that `g:owner` names);
@@ -764,7 +775,7 @@ Multi-tenant accounts (before any second customer):
   and calendar-invite read-backs read the profile (`resolve()`: a store failure gives that tenant's
   defaults). No route sets it yet: sign-up and an Account screen will. Before customers reach
   `/api/transcribe`, the `TRANSCRIBE_VOCABULARY` default (which names the owner) must go per tenant.
-  Still to come in A3: Google sign-in, invite codes,
+  Still to come in A3: Google sign-in,
   v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env readers),
   session-auth pair-code, connector-request queue.
 - **A4** Tenant DEKs and v2 connection AAD.
