@@ -26,7 +26,11 @@ export class DraftsRepo {
     this.col = new Collection(kv, prefix, "drafts", DraftSchema);
   }
 
-  async create(input: NewDraft): Promise<Draft> {
+  /**
+   * `opts.timeZone`: the tenant's zone for the read-back's times (calendar invites; lib/profile.ts).
+   * Without it the repo's default (OWNER_TIMEZONE) is used, which is right only for the owner.
+   */
+  async create(input: NewDraft, opts: { timeZone?: string } = {}): Promise<Draft> {
     const kind = input.kind ?? "email";
     const cc = input.cc ?? [];
     const { readback: _ignored, ...fields } = input as NewDraft & { readback?: unknown };
@@ -38,7 +42,7 @@ export class DraftsRepo {
       readback: assertReadbackFits(
         buildReadback(
           { kind, to: input.to, cc, subject: input.subject, ...(input.when ? { when: input.when } : {}), ...(input.conference ? { conference: input.conference } : {}), ...(input.location ? { location: input.location } : {}) },
-          this.timeZone(),
+          opts.timeZone ?? this.timeZone(),
         ),
       ),
       id: newId("drf"),

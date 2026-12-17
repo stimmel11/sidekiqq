@@ -89,7 +89,7 @@ describe("preparing a Zoom invite", () => {
     const { deps } = await setup();
     const known = new KnownAddresses();
     known.addText("Zoom with dana@acme.com tomorrow at 2");
-    const ctx: ToolContext & { actions: Action[] } = { deps, now: deps.clock(), device: "phone", actions: [], knownAddresses: known };
+    const ctx: ToolContext & { actions: Action[] } = { deps, now: deps.clock(), device: "phone", timeZone: "America/Denver", actions: [], knownAddresses: known };
     await executeTool("create_calendar_invite", { title: "Kickoff", start: "2026-11-03T14:00", attendees: ["dana@acme.com"], conference: "zoom" }, ctx);
     expect(ctx.actions[0]).toMatchObject({ type: "draft_created", draftKind: "calendar_invite" });
     expect(ctx.actions[0]!.summary).toMatch(/with a Zoom link/);

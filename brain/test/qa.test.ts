@@ -88,7 +88,7 @@ describe("owner time zone (America/Denver)", () => {
   it("list_calendar_events treats date-only bounds as the owner's local day", async () => {
     const deps = makeDeps();
     const spy = vi.spyOn(deps.ws, "listCalendarEvents");
-    const out = await executeTool("list_calendar_events", { start: "2026-10-20", end: "2026-10-20" }, { deps, now: deps.clock(), device: "watch", actions: [] });
+    const out = await executeTool("list_calendar_events", { start: "2026-10-20", end: "2026-10-20" }, { deps, now: deps.clock(), device: "watch", timeZone: "America/Denver", actions: [] });
     expect(out.isError).toBe(false);
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ timeMin: "2026-10-20T06:00:00.000Z", timeMax: "2026-10-21T05:59:00.000Z" }));
   });

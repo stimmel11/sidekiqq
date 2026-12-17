@@ -44,7 +44,7 @@ const invite = (over: Record<string, unknown> = {}) => ({
 function ctx(deps: TestDeps, said = "Set up a Meet with dana@acme.com tomorrow at 2"): ToolContext & { actions: Action[] } {
   const known = new KnownAddresses();
   known.addText(said);
-  return { deps, now: deps.clock(), device: "phone", actions: [], knownAddresses: known };
+  return { deps, now: deps.clock(), device: "phone", timeZone: "America/Denver", actions: [], knownAddresses: known };
 }
 
 async function setup() {
@@ -56,6 +56,15 @@ async function setup() {
 }
 
 describe("calendar.invite.prepare (the prepare path)", () => {
+  it("the stored read-back uses the tenant profile's zone, not OWNER_TIMEZONE (accounts A3 profile)", async () => {
+    const { deps } = await setup();
+    await deps.profile.set({ timezone: "Asia/Tokyo" });
+    const out = await prepareCalendarInvite(deps, invite(), { caller: "ask", device: "phone" });
+    expect(out.readback).toContain("Wed Nov 4 6–6:30 am");
+    expect(out.readback).not.toContain("Nov 3");
+    expect((await deps.repos.drafts.get(out.draftId))!.readback).toBe(out.readback);
+  });
+
   it("makes one pending calendar_invite Draft with a code-built readback, and writes nothing anywhere", async () => {
     const { deps } = await setup();
     const out = await prepareCalendarInvite(deps, invite({ conference: "meet", location: "Room 4", body: "Agenda: scope" }), { caller: "ask", device: "phone" });

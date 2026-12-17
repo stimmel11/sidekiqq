@@ -39,8 +39,11 @@ describe("/api/ask tool loop", () => {
     expect(first.model).toBe("claude-test-model");
     const sys = first.system as { text: string }[];
     const osFile = readFileSync(path.resolve(__dirname, "../prompts/operating-system.md"), "utf8");
-    expect(sys[0]!.text).toBe(osFile);
-    expect(sys[0]!.text).toBe(await loadOperatingSystem());
+    // Verbatim except the {{OWNER_NAME}} placeholder, filled from the owner profile (env defaults).
+    expect(osFile).toContain("{{OWNER_NAME}}");
+    expect(sys[0]!.text).toBe(osFile.split("{{OWNER_NAME}}").join("Stimmel"));
+    expect(sys[0]!.text).toBe((await loadOperatingSystem()).split("{{OWNER_NAME}}").join("Stimmel"));
+    expect(sys[0]!.text).not.toContain("{{");
     expect(sys[1]!.text).toContain("Device for this request: watch");
     expect((first.tools ?? []).map((t) => (t as { name: string }).name)).toEqual([
       "search_email", "get_email_thread", "list_calendar_events", "search_drive", "lookup_contact", "start_video_room", "call_on_phone", "start_reachy", "open_on_phone", "get_client_timeline", "list_commitments",

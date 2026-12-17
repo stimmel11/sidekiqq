@@ -1,5 +1,4 @@
 import type { Deps } from "../deps";
-import { config } from "../env";
 import { truncate } from "../util";
 import { CalendarInvitePrepareInput, OWNER_INITIATED, POLICY, type CalendarInvitePrepareIn, type PrepareOutput } from "./capabilities";
 import { connectorFor } from "./invoke";
@@ -116,9 +115,12 @@ export async function prepareCalendarInvite(deps: Deps, input: unknown, ctx: Con
   if (start.getTime() > now + INVITE_MAX_AHEAD_MS) await refuse("the start time is more than a year away");
 
   const when = { start: start.toISOString(), end: end.toISOString() };
+  // The tenant's zone (owner: OWNER_TIMEZONE unless stored), so the read-back's times are theirs.
+  // The same zone goes to drafts.create, which builds the stored read-back.
+  const timeZone = (await deps.profile.resolve()).timezone;
   const rb = buildReadback(
     { kind: "calendar_invite", to: i.attendees, subject: i.title, when, ...(i.conference ? { conference: i.conference } : {}), ...(i.location ? { location: i.location } : {}) },
-    config.ownerTimezone(),
+    timeZone,
   );
   if (rb.length > READBACK_MAX_CHARS) await refuse(new ReadbackTooLongError(rb.length).message);
 
@@ -134,7 +136,7 @@ export async function prepareCalendarInvite(deps: Deps, input: unknown, ctx: Con
       ...(i.location ? { location: i.location } : {}),
       ...(i.conference ? { conference: i.conference } : {}),
       ...(i.client ? { client: i.client } : {}),
-    });
+    }, { timeZone });
     await audit(true, summary);
     return { draftId: draft.id, readback: draft.readback };
   } catch (err) {

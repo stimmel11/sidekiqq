@@ -1,13 +1,14 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
-import { config } from "../env";
 import type { DeviceKind } from "../models";
+import { UNNAMED_OWN_WHO } from "../profile";
 
 /**
- * The EA operating system lives in prompts/operating-system.md and is loaded verbatim at
- * runtime (never rewritten in code). Runtime context (clock, device, tool protocol) is sent
- * as a SEPARATE system block so the operating-system block stays byte-identical and cacheable.
+ * The EA operating system lives in prompts/operating-system.md and is loaded at runtime. Its only
+ * substitution is `{{OWNER_NAME}}`, filled from the tenant profile (lib/profile.ts, names are
+ * letters/spaces/`.'’-` only), so the block stays byte-identical per tenant and cacheable.
+ * Runtime context (clock, device, tool protocol) is sent as a SEPARATE system block.
  */
 let cached: Promise<string> | null = null;
 
@@ -23,7 +24,17 @@ export function loadOperatingSystem(): Promise<string> {
   return cached;
 }
 
-export function formatNow(now: Date, timeZone = config.ownerTimezone()): string {
+/** Placeholder in prompts/operating-system.md for the account holder's name. */
+export const OWNER_NAME_PLACEHOLDER = "{{OWNER_NAME}}";
+/** Used for the placeholder when a tenant hasn't given a name (customers before sign-up asks). */
+export const UNNAMED_OWNER = "the owner";
+
+/** The operating system with `{{OWNER_NAME}}` filled in. */
+export function renderOperatingSystem(template: string, ownerName: string | null): string {
+  return template.split(OWNER_NAME_PLACEHOLDER).join(ownerName ?? UNNAMED_OWNER);
+}
+
+export function formatNow(now: Date, timeZone: string): string {
   const local = new Intl.DateTimeFormat("en-US", {
     timeZone,
     weekday: "long",
@@ -79,19 +90,26 @@ const ASK_PROTOCOL = `TOOL PROTOCOL (runtime)
     reply  = full answer for the screen (markdown allowed only when device is phone or web),
     spoken = at most two short sentences, plain text, no markdown, no lists, no URLs or ids, for text-to-speech.`;
 
-export function runtimeContext(opts: { now: Date; device: DeviceKind; ownerName?: string }): string {
+/** Who the assistant works for, as the prompts need it (lib/profile.ts `TenantProfile`). */
+export interface PromptProfile {
+  name: string | null;
+  timezone: string;
+}
+
+export function runtimeContext(opts: { now: Date; device: DeviceKind; profile: PromptProfile }): string {
+  const { name, timezone } = opts.profile;
   return [
-    `Current time: ${formatNow(opts.now)}.`,
-    `Owner: ${opts.ownerName ?? config.ownerName()}.`,
+    `Current time: ${formatNow(opts.now, timezone)}.`,
+    name ? `Owner: ${name}.` : `Owner: name not set (write "${UNNAMED_OWN_WHO}" in who fields for the owner's own promises).`,
     `Device for this request: ${opts.device}.`,
     "",
     ASK_PROTOCOL,
   ].join("\n");
 }
 
-export async function systemBlocks(extra: string): Promise<Anthropic.TextBlockParam[]> {
+export async function systemBlocks(extra: string, profile: Pick<PromptProfile, "name">): Promise<Anthropic.TextBlockParam[]> {
   return [
-    { type: "text", text: await loadOperatingSystem(), cache_control: { type: "ephemeral" } },
+    { type: "text", text: renderOperatingSystem(await loadOperatingSystem(), profile.name), cache_control: { type: "ephemeral" } },
     { type: "text", text: extra },
   ];
 }

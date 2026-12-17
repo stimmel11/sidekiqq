@@ -765,6 +765,17 @@ Multi-tenant accounts (before any second customer):
   to enforce; it must also handle callers with no IP header sharing one bucket. A code names
   no tenant; sign-in will consume it right before creating the tenant (a failed create burns the
   code; the owner mints another). There is no listing, by design. Nothing consumes codes yet.
+  **A3 per-tenant profile, slice 1 done 2026-12-16 (`crew/tenant-profile`):** `lib/profile.ts`
+  (`<prefix>:settings:profile` → `{ name?, timezone?, updatedAt }`, `TenantDeps.profile`). Owner
+  defaults are `OWNER_NAME`/`OWNER_TIMEZONE` (legacy prefix, or a `t:` prefix that `g:owner` names);
+  every other tenant, and any tenant whose owner check can't be read, gets no name and `UTC`, never
+  the owner's values. Names are letters, spaces and `. , ' ’ -` only (≤ 60, no newlines or control
+  characters) because they go into prompts; zones must be IANA names. `prompts/operating-system.md`
+  says `{{OWNER_NAME}}` (filled per tenant, "the owner" when unset, so the block stays cacheable per
+  tenant). `/api/ask` (runtime context, clock, zone-less tool dates), briefs and Top 5, the email scan
+  and calendar-invite read-backs read the profile (`resolve()`: a store failure gives that tenant's
+  defaults). No route sets it yet: sign-up and an Account screen will. Before customers reach
+  `/api/transcribe`, the `TRANSCRIBE_VOCABULARY` default (which names the owner) must go per tenant.
   **A3 connector-request queue done 2026-12-17 (`crew/connreq-queue`):**
   `lib/platform/connector-requests.ts` (`ConnectorRequestQueue` on `PlatformDeps.connectorRequests`).
   Every tenant's `request_connector` asks and the owner's `POST /api/connector-requests` go to
@@ -777,7 +788,8 @@ Multi-tenant accounts (before any second customer):
   `<root>:connector_requests` rows are copied in once (ids kept, `g:connreq:imported` marker,
   60 s `import-lock`); the old hash stays for rollback and is no longer written.
   Still to come in A3: Google sign-in,
-  v2 sessions, per-tenant profile, session-auth pair-code.
+  v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env readers),
+  session-auth pair-code.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.

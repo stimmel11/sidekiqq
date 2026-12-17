@@ -20,7 +20,7 @@ import { normalizeOwnerDate } from "../util";
  */
 
 const commitmentShape = z.object({
-  who: z.string().describe('Who promised. Use "Stimmel" when the owner promised.'),
+  who: z.string().describe("Who promised. Use the owner's name given in the prompt when the owner promised."),
   what: z.string().describe("What was promised, as a short imperative-style phrase."),
   dueAt: z.string().optional().describe("ISO-8601 date/datetime. If no deadline was stated, infer one and set dueInferred=true."),
   dueInferred: z.boolean().describe("true when dueAt was not explicitly stated."),
@@ -125,12 +125,12 @@ export function normalizeDue(v: unknown, timeZone = config.ownerTimezone()): str
   return normalizeOwnerDate(s, { timeZone, dateOnly: "endOfDay" });
 }
 
-export function parseCommitment(raw: unknown): ExtractedCommitment | null {
+export function parseCommitment(raw: unknown, timeZone?: string): ExtractedCommitment | null {
   const o = obj(raw);
   const who = str(o.who, 200);
   const what = str(o.what, 1000);
   if (!who || !what) return null;
-  const dueAt = normalizeDue(o.dueAt ?? o.due ?? o.deadline);
+  const dueAt = normalizeDue(o.dueAt ?? o.due ?? o.deadline, timeZone);
   let confidence = enumOf(CONFIDENCE, o.confidence, "INFERRED");
   // A promise extracted without any confidence signal is at best LIKELY, never silently CONFIRMED.
   if (o.confidence === undefined) confidence = "LIKELY";
@@ -144,7 +144,7 @@ export function parseCommitment(raw: unknown): ExtractedCommitment | null {
   };
 }
 
-export function parseExtraction(raw: unknown): Extraction {
+export function parseExtraction(raw: unknown, timeZone?: string): Extraction {
   const o = obj(raw);
   const categories = [
     ...new Set(arr(o.categories).map((c) => enumOf(CATEGORIES, c, "FYI" as Category)).filter((c) => c)),
@@ -163,7 +163,7 @@ export function parseExtraction(raw: unknown): Extraction {
     ...(client ? { client } : {}),
     ...(project ? { project } : {}),
     people: arr(o.people).map((p) => str(p, 200)).filter((p): p is string => !!p).slice(0, 20),
-    commitments: arr(o.commitments).map(parseCommitment).filter((c): c is ExtractedCommitment => !!c).slice(0, 20),
+    commitments: arr(o.commitments).map((c) => parseCommitment(c, timeZone)).filter((c): c is ExtractedCommitment => !!c).slice(0, 20),
     decisions: arr(o.decisions)
       .map((d): ExtractedDecision | null => {
         const x = obj(d);

@@ -8,6 +8,7 @@ import { readEmail } from "../connectors/invoke";
 import { structuredCall } from "../assistant/llm";
 import { deliverAlert } from "../push/alerts";
 import { formatNow, systemBlocks } from "../assistant/prompt";
+import { isOwnWho, UNNAMED_OWN_WHO } from "../profile";
 import type { Importance } from "../models";
 import { localDay, mapLimit, truncate } from "../util";
 import { ExtractionToolSchema, parseExtraction, type Extraction } from "./extract";
@@ -28,11 +29,11 @@ export interface ScanResult {
 
 const ALERT_LEVELS: Importance[] = ["CRITICAL", "HIGH"];
 
-function extractionPrompt(msg: EmailMessage, ownerEmail: string | undefined): string {
+function extractionPrompt(msg: EmailMessage, ownerEmail: string | undefined, ownerName: string | null): string {
   const direction = ownerEmail && msg.from.toLowerCase().includes(ownerEmail.toLowerCase()) ? "SENT BY THE OWNER" : "RECEIVED";
   return [
     `Analyse this email (${direction}) for the owner's executive-assistant records.`,
-    ownerEmail ? `The owner's address is ${ownerEmail}; promises written by the owner have who="${config.ownerName()}".` : "",
+    ownerEmail ? `The owner's address is ${ownerEmail}; promises written by the owner have who="${ownerName ?? UNNAMED_OWN_WHO}".` : "",
     "Rules: extract only what the email supports. Label every commitment/decision CONFIRMED, LIKELY or INFERRED.",
     "If a commitment has no explicit deadline, infer a reasonable ISO date and set dueInferred=true.",
     "Newsletters, receipts and automated notifications are FYI or LOW with no commitments.",
@@ -158,7 +159,9 @@ export async function runScan(deps: Deps): Promise<ScanResult> {
   const backlog = pending.length > ids.length;
   result.skipped += listed.length - pending.length;
   if (listed.length >= listLimit) console.warn(`[scan] ${listed.length} messages since ${fromDate.toISOString()}; older ones beyond the list limit are skipped`);
-  const system = await systemBlocks(`Current time: ${formatNow(started)}. You are running as a background email scanner.`);
+  // The tenant's name and time zone (owner: OWNER_NAME/OWNER_TIMEZONE unless stored).
+  const profile = await deps.profile.resolve();
+  const system = await systemBlocks(`Current time: ${formatNow(started, profile.timezone)}. You are running as a background email scanner.`, profile);
   const llm = deps.llm();
 
   await mapLimit(ids, 3, async ({ id }) => {
@@ -170,12 +173,12 @@ export async function runScan(deps: Deps): Promise<ScanResult> {
       const msg = await readEmail(deps, { op: "message", id }, cron);
       const raw = await structuredCall(llm, {
         system,
-        user: extractionPrompt(msg, ownerEmail),
+        user: extractionPrompt(msg, ownerEmail, profile.name),
         toolName: "record_email_analysis",
         toolDescription: "Record the categorisation, importance and extracted commitments/decisions/follow-ups for one email.",
         schema: ExtractionToolSchema,
       });
-      const x = parseExtraction(raw);
+      const x = parseExtraction(raw, profile.timezone);
       const stored = await persist(deps, msg, x);
       result.processed++;
       result.commitmentsAdded += stored.commitmentsAdded;
@@ -205,9 +208,9 @@ export async function runScan(deps: Deps): Promise<ScanResult> {
   const overdue = await deps.repos.commitments.list("overdue");
   for (const c of overdue) {
     // Owner-local day, so the once-a-day reminder rolls over at Denver midnight, not 5-6pm (UTC midnight).
-    const day = localDay(started, config.ownerTimezone());
+    const day = localDay(started, profile.timezone);
     if (!(await deps.repos.state.claimAlert(`overdue:${c.id}:${day}`, 60 * 60 * 26))) continue;
-    const isOwner = c.who.toLowerCase().includes(config.ownerName().toLowerCase());
+    const isOwner = isOwnWho(c.who, profile.name);
     result.overdueAlerts += await pushToAll(
       deps,
       isOwner ? "Overdue: your commitment" : `Overdue: ${truncate(c.who, 40)}`,

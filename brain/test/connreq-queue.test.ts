@@ -39,7 +39,7 @@ async function customer(deps: TestDeps) {
   return { record, cdeps: customerTenantDeps(deps, record) };
 }
 
-const ctx = (deps: Deps): ToolContext => ({ deps, now: NOW, device: "phone", actions: [] });
+const ctx = (deps: Deps): ToolContext => ({ deps, now: NOW, device: "phone", actions: [], timeZone: "UTC" });
 
 async function rawRows(deps: TestDeps): Promise<Record<string, string>> {
   return deps.kv.hgetall(QUEUE());

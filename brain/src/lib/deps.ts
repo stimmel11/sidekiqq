@@ -29,6 +29,7 @@ import { llmFromEnv, type LLM } from "./assistant/llm";
 import { pushSenderFromEnv, type PushSender } from "./push";
 import { webPushSenderFromEnv, type WebPushSender } from "./push/webpush";
 import { AlertSettingsStore } from "./push/alert-settings";
+import { ProfileStore, profileDefaultsKind } from "./profile";
 import { WebPushStore } from "./push/webpush-store";
 import { transcriberFromEnv, type Transcriber } from "./transcribe";
 import { speechSynthesizerFromEnv, type SpeechSynthesizer } from "./tts";
@@ -96,6 +97,8 @@ export interface TenantDeps {
   webPushSubs: WebPushStore;
   /** Account-wide alert settings ("Alerts hide content"). */
   alertSettings: AlertSettingsStore;
+  /** The account holder's name and time zone (lib/profile.ts); owner defaults come from env. */
+  profile: ProfileStore;
 }
 
 /** What routes use today: the platform plus one tenant. */
@@ -197,6 +200,7 @@ export function tenantDeps(platform: PlatformDeps, tenant: TenantScope): TenantD
       })),
     webPushSubs: new WebPushStore(kv, prefix, keyRingFromEnv, { tenantId: tenant.id, prefixOf }),
     alertSettings: new AlertSettingsStore(kv, prefix),
+    profile: new ProfileStore(kv, prefix, profileDefaultsKind({ id: tenant.id, prefix }, () => platform.tenants.ownerTenantId()), clock),
   };
   return self;
 }
