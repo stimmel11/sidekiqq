@@ -240,7 +240,7 @@ describe("open_on_phone via /api/ask", () => {
 
   it("refuses outside an owner request (no request context)", async () => {
     const { deps } = await world();
-    const r = await executeTool("open_on_phone", { url: JOIN }, { deps, now: NOW, device: "watch", actions: [] });
+    const r = await executeTool("open_on_phone", { url: JOIN }, { deps, now: NOW, device: "watch", timeZone: "America/Denver", actions: [] });
     expect(r.isError).toBe(true);
   });
 

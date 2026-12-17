@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Deps } from "../deps";
-import { config } from "../env";
+import { isOwnWho, type TenantProfile } from "../profile";
 import { GoogleNotConnectedError } from "../google/auth";
 import { ConnectionUnusableError } from "../connectors/types";
 import type { CalendarEvent } from "../google/workspace";
@@ -34,6 +34,8 @@ const SECTION_TITLES: Record<BriefKind, string[]> = {
 
 interface Snapshot {
   now: Date;
+  /** The tenant's profile (lib/profile.ts): name for "your own" items, zone for the clock line. */
+  profile: TenantProfile;
   calendar: CalendarEvent[] | null;
   openCommitments: Commitment[];
   recentlyDone: Commitment[];
@@ -53,6 +55,7 @@ async function snapshot(deps: Deps, kind: BriefKind): Promise<Snapshot> {
   const now = deps.clock();
   const { since, calEnd } = windowFor(kind, now);
   const { repos } = deps;
+  const profile = await deps.profile.resolve();
 
   let calendar: CalendarEvent[] | null = null;
   try {
@@ -73,6 +76,7 @@ async function snapshot(deps: Deps, kind: BriefKind): Promise<Snapshot> {
   );
   return {
     now,
+    profile,
     calendar,
     openCommitments: all.filter((c) => c.status !== "done"),
     recentlyDone: all.filter((c) => doneSince.has(c.id)),
@@ -89,7 +93,7 @@ async function snapshot(deps: Deps, kind: BriefKind): Promise<Snapshot> {
 // Deterministic Top-5 (also the fallback and the candidate list for the model)
 // ---------------------------------------------------------------------------------------
 
-type RankInput = Pick<Snapshot, "now" | "openCommitments" | "followups" | "pendingDrafts">;
+type RankInput = Pick<Snapshot, "now" | "openCommitments" | "followups" | "pendingDrafts"> & { profile: Pick<TenantProfile, "name"> };
 
 export function rankTop5(s: RankInput): TopItem[] {
   return rankCandidates(s, 5);
@@ -106,7 +110,7 @@ export function rankCandidates(s: RankInput, limit: number): TopItem[] {
     const importance = overdue ? "HIGH" : soon ? "HIGH" : due !== undefined ? "MEDIUM" : "LOW";
     candidates.push({
       id: c.id,
-      title: truncate(`${c.who.toLowerCase() === config.ownerName().toLowerCase() ? "" : `${c.who}: `}${c.what}`, 120),
+      title: truncate(`${isOwnWho(c.who, s.profile.name) ? "" : `${c.who}: `}${c.what}`, 120),
       why: overdue
         ? `Overdue${c.dueInferred ? " (inferred due date)" : ""}${c.client ? ` for ${c.client}` : ""}`
         : soon
@@ -204,7 +208,7 @@ export async function computeTop5(deps: Deps): Promise<{ items: TopItem[]; updat
   if (candidates.length > 5) {
     try {
       const raw = await structuredCall(deps.llm(), {
-        system: await systemBlocks(`Current time: ${formatNow(s.now)}. Produce the owner's TOP 5 ACTIONS.`),
+        system: await systemBlocks(`Current time: ${formatNow(s.now, s.profile.timezone)}. Produce the owner's TOP 5 ACTIONS.`, s.profile),
         user: `Choose the five most important actions for today from top5Candidates, ranked by business impact, urgency, relationship importance, deadline and consequence of inaction. Use only candidate ids. Keep titles under 12 words and why under 20 words; say "inferred" when a due date is inferred.\n\n${snapshotText(s, candidates)}`,
         toolName: "set_top5",
         toolDescription: "Set today's top five actions.",
@@ -248,7 +252,7 @@ export async function generateBrief(deps: Deps, kind: BriefKind): Promise<Brief>
   const label = kind === "daily" ? "DAILY EXECUTIVE BRIEFING" : kind === "eod" ? "END-OF-DAY REVIEW" : "WEEKLY EXECUTIVE REVIEW";
   try {
     const raw = await structuredCall(deps.llm(), {
-      system: await systemBlocks(`Current time: ${formatNow(s.now)}. You are producing the owner's ${label} for a wearable/phone display.`),
+      system: await systemBlocks(`Current time: ${formatNow(s.now, s.profile.timezone)}. You are producing the owner's ${label} for a wearable/phone display.`, s.profile),
       user: [
         `Produce the ${label} using exactly these section titles in order: ${titles.join(", ")}.`,
         "Each item is one short plain-text line (no markdown), at most 8 items per section; omit a section only if there is truly nothing.",

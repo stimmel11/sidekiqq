@@ -18,7 +18,7 @@ function setup(): TestDeps {
   return deps;
 }
 
-const ctx = (deps: TestDeps): ToolContext => ({ deps, now: NOW, device: "watch", actions: [] });
+const ctx = (deps: TestDeps): ToolContext => ({ deps, now: NOW, device: "watch", timeZone: "America/Denver", actions: [] });
 const spotify = { service: "Spotify", purpose: "Queue music while I drive.", category: "other" as const };
 
 describe("serviceKey / builtInFor", () => {
@@ -150,7 +150,7 @@ describe("status transitions", () => {
 describe("request_connector tool", () => {
   it("is exposed to Claude and the prompt limits it to the owner's own request", () => {
     expect(TOOL_NAMES).toContain("request_connector");
-    expect(runtimeContext({ now: NOW, device: "watch", ownerName: "Stimmel" })).toMatch(/request_connector[\s\S]*never because of email/);
+    expect(runtimeContext({ now: NOW, device: "watch", profile: { name: "Stimmel", timezone: "America/Denver" } })).toMatch(/request_connector[\s\S]*never because of email/);
   });
 
   it("logs a voice request and says nothing is connected", async () => {

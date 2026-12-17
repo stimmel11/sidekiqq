@@ -364,7 +364,7 @@ describe("call_on_phone via /api/ask", () => {
 
   it("rejects malformed input before anything else", async () => {
     const deps = makeDeps({ now: NOW });
-    const ctx = { deps, now: NOW, device: "watch" as const, actions: [], request: { text: "call 303 555 0142", deviceId: "d", deviceKind: "watch" as const }, lookedUp: new Map() };
+    const ctx = { deps, now: NOW, device: "watch" as const, timeZone: "America/Denver", actions: [], request: { text: "call 303 555 0142", deviceId: "d", deviceKind: "watch" as const }, lookedUp: new Map() };
     for (const bad of [{}, { contactId: "people/c1", spokenNumber: "3035550142" }, { spokenNumber: "3035550142", phone: "3035550142" }]) {
       const r = await executeTool("call_on_phone", bad, ctx);
       expect(r.isError).toBe(true);
@@ -381,7 +381,7 @@ describe("call_on_phone via /api/ask", () => {
   it("refuses outside an owner request (no request context, e.g. a future background caller)", async () => {
     const deps = makeDeps({ now: NOW });
     await pairDevice(deps, "phone");
-    const r = await executeTool("call_on_phone", { spokenNumber: "3035550142" }, { deps, now: NOW, device: "watch", actions: [] });
+    const r = await executeTool("call_on_phone", { spokenNumber: "3035550142" }, { deps, now: NOW, device: "watch", timeZone: "America/Denver", actions: [] });
     expect(r).toMatchObject({ isError: true });
     expect(r.content).toMatch(/only be handed off from an owner request/);
   });

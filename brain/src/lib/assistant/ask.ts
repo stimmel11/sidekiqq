@@ -26,7 +26,9 @@ export async function runAsk(deps: Deps, req: AskRequest, origin?: { deviceId: s
     { role: "user", content: req.text },
   ];
 
-  const system = await systemBlocks(runtimeContext({ now, device: req.device }));
+  // The tenant's name and time zone (owner: OWNER_NAME/OWNER_TIMEZONE unless stored).
+  const profile = await deps.profile.resolve();
+  const system = await systemBlocks(runtimeContext({ now, device: req.device, profile }), profile);
   const tools = toolDefinitions();
   const actions: Action[] = [];
   // Recipient provenance: what the owner said (now and in earlier turns) plus every tool result
@@ -41,6 +43,7 @@ export async function runAsk(deps: Deps, req: AskRequest, origin?: { deviceId: s
     deps,
     now,
     device: req.device,
+    timeZone: profile.timezone,
     actions,
     knownAddresses,
     ...(origin ? { request: { text: req.text, deviceId: origin.deviceId, deviceKind: origin.deviceKind }, lookedUp: new Map(), createdLinks: new Set<string>() } : {}),
