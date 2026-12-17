@@ -737,7 +737,7 @@ const requestConnector = tool({
   async run(input, { deps, device }) {
     const builtIn = builtInFor(input.service);
     if (builtIn) {
-      return { logged: false, alreadySupported: builtIn, note: `${builtIn} is already built in. If it isn't working, the owner should connect or reconnect Google from the phone app.` };
+      return { logged: false, alreadySupported: builtIn, note: `${builtIn} is already built in. If it isn't working, they should connect or reconnect Google on the Connections screen or in the phone app.` };
     }
     // The platform queue (g:connreq): the owner sees every tenant's requests; a customer's row carries
     // only sha256(tenantId) and the request text.

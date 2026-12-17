@@ -43,7 +43,12 @@ import type { TenantRegistry } from "./tenants";
  * their ids. The legacy hash is left in place (rollback-safe) and no longer written.
  *
  * De-duplication is per requester and read-then-write, not atomic: two simultaneous asks for the
- * same service from one tenant could add two rows (the owner declines the extra one).
+ * same service from one tenant could add two rows (the owner declines the extra one). The same can
+ * happen once for the owner if they ask for a service with an open legacy row while another caller
+ * holds the 60 s import lock on the very first queue call.
+ *
+ * Closed rows (live, declined) are never trimmed yet; every call reads the whole hash. Fine at
+ * today's scale; trim old closed rows before cron fan-out / per-tenant limits (A5/A6).
  */
 
 export type ConnectorRequestSource = { kind: "voice"; device: DeviceKind } | { kind: "owner" };
@@ -143,12 +148,26 @@ export class ConnectorRequestQueue {
       }
       await this.kv.set(marker, this.clock().toISOString());
     } finally {
+      // Check-then-delete, not atomic: at worst another caller's lock goes early, and the import is
+      // idempotent (queued rows are never overwritten), so that is harmless.
       if ((await this.kv.get(lockKey)) === token) await this.kv.del(lockKey);
     }
   }
 
+  /**
+   * The import only concerns the owner's old rows, so a failure (KV or `g:owner` unreadable) must not
+   * break the queue for every tenant: log it and carry on. The marker isn't set, so a later call retries.
+   */
+  private async tryImportLegacy(): Promise<void> {
+    try {
+      await this.importLegacy();
+    } catch (err) {
+      console.error("[connreq] legacy import failed, will retry:", err instanceof Error ? err.message : err);
+    }
+  }
+
   private async rows(): Promise<QueuedConnectorRequest[]> {
-    await this.importLegacy();
+    await this.tryImportLegacy();
     return this.col.all();
   }
 
@@ -206,7 +225,7 @@ export class ConnectorRequestQueue {
 
   /** Owner only: one row by id. */
   async get(id: string): Promise<QueuedConnectorRequest | null> {
-    await this.importLegacy();
+    await this.tryImportLegacy();
     return this.col.get(id);
   }
 
@@ -225,7 +244,7 @@ export class ConnectorRequestQueue {
 
   /** Owner bookkeeping. `null` clears `prUrl` / `note`. In review and live need a PR link. */
   async update(id: string, patch: UpdateConnectorRequest): Promise<QueuedConnectorRequest> {
-    await this.importLegacy();
+    await this.tryImportLegacy();
     const current = await this.col.get(id);
     if (!current) throw new ConnectorRequestError("no such connector request", "not_found", 404);
     const next: QueuedConnectorRequest = { ...current, updatedAt: this.clock().toISOString() };

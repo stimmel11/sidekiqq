@@ -142,6 +142,7 @@ describe("caps", () => {
     const out = await executeTool("request_connector", spotify, ctx(a.cdeps));
     expect(out.isError).toBe(true);
     expect(out.content).toMatch(/You already have/);
+    expect(out.content.match(/\d+/g)).toEqual([String(MAX_OPEN_CUSTOMER_CONNECTOR_REQUESTS)]);
     // A repeat of an open request still counts up.
     await expect(
       deps.connectorRequests.add({ service: "service 2", purpose: "x", category: "other" }, { kind: "voice", device: "phone" }, a.cdeps.tenant),
@@ -279,6 +280,21 @@ describe("the owner's legacy rows are copied in once", () => {
     const rows = await deps.connectorRequests.list();
     expect(rows.map((r) => r.id)).toEqual(["creq_old1"]);
     expect(rows[0]).toMatchObject({ fromOwner: true, tenant: null });
+  });
+
+  it("a failed import doesn't block anyone: no marker, lock released, retried later", async () => {
+    const deps = setup();
+    const a = await customer(deps);
+    await deps.kv.hset(LEGACY(), "creq_old1", JSON.stringify(legacyRow("creq_old1", "Spotify")));
+    const spy = vi.spyOn(deps.tenants, "ownerTenantId").mockRejectedValue(new Error("redis down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(deps.connectorRequests.add(spotify, { kind: "voice", device: "phone" }, a.cdeps.tenant)).resolves.toMatchObject({ created: true });
+    expect(await deps.kv.get(globalKey("connreq", "imported"))).toBeNull();
+    expect(await deps.kv.get(globalKey("connreq", "import-lock"))).toBeNull();
+    spy.mockRestore();
+    const rows = await deps.connectorRequests.list();
+    expect(rows.map((r) => r.id)).toContain("creq_old1");
+    expect(await deps.kv.get(globalKey("connreq", "imported"))).toBeTruthy();
   });
 
   it("PATCH finds a legacy row by its old id", async () => {
