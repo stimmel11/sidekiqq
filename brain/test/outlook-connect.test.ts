@@ -44,7 +44,8 @@ const form = (c: Call) => new URLSearchParams(String(c.init.body));
 
 const tokenOk = (refresh: string | null = "ms-rt-NEW", scope = "https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/User.Read openid profile") =>
   json(200, { token_type: "Bearer", access_token: "ms-at-1", expires_in: 3600, scope, ...(refresh ? { refresh_token: refresh } : {}) });
-const meOk = (mail = "Stimmel@Contoso.com") => json(200, { mail, userPrincipalName: "stimmel@contoso.onmicrosoft.com" });
+const ME_ID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+const meOk = (mail = "Stimmel@Contoso.com", id: string | null = ME_ID) => json(200, { ...(id ? { id } : {}), mail, userPrincipalName: "stimmel@contoso.onmicrosoft.com" });
 
 function defaultHandler(url: string): Response {
   if (url === TOKEN_URL) return tokenOk();
@@ -225,6 +226,8 @@ describe("Outlook connect (generic /api/connections/outlook/*)", () => {
 
     const stored = await deps.connections.load("outlook");
     expect(stored).toMatchObject({ secret: "ms-rt-NEW", secretKind: "refresh_token", account: "stimmel@contoso.com", status: "connected" });
+    expect(stored!.accountId).toMatch(/^[0-9a-f]{64}$/);
+    expect(new URL(me.url).searchParams.get("$select")).toBe("id,mail,userPrincipalName");
     expect(stored!.grantedScopes).toEqual(expect.arrayContaining(["Mail.Read", "User.Read", "offline_access"]));
     const raw = await deps.kv.get("t:conn:outlook:tokens");
     expect(raw).toBeTruthy();
@@ -269,9 +272,8 @@ describe("Outlook connect (generic /api/connections/outlook/*)", () => {
     expect(await callback(`code=c&state=${state}`)).toBe("connected");
   });
 
-  it("with an allow-list, an unreadable account fails closed; without one it connects without a label", async () => {
+  it("an unreadable /me, or one without a usable user id, fails closed with or without an allow-list (A3-iii)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const meFails = (url: string) => (url === TOKEN_URL ? tokenOk() : json(500, {}));
     process.env.MICROSOFT_ALLOWED_EMAIL = "stimmel@contoso.com";
     let { deps } = outlookDeps(meFails);
@@ -282,8 +284,15 @@ describe("Outlook connect (generic /api/connections/outlook/*)", () => {
     delete process.env.MICROSOFT_ALLOWED_EMAIL;
     ({ deps } = outlookDeps(meFails));
     ({ state } = await issueState(deps));
-    expect(await callback(`code=c&state=${state}`)).toBe("connected");
-    expect((await deps.connections.load("outlook"))!.account).toBeUndefined();
+    expect(await callback(`code=c&state=${state}`)).toBe("failed");
+    expect(await deps.connections.hasRecord("outlook")).toBe(false);
+
+    for (const id of [null, "", "not-a-graph-id", "../../x", "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0x"]) {
+      ({ deps } = outlookDeps((url) => (url === TOKEN_URL ? tokenOk() : meOk(undefined, id))));
+      ({ state } = await issueState(deps));
+      expect(await callback(`code=c&state=${state}`)).toBe("failed");
+      expect(await deps.connections.hasRecord("outlook")).toBe(false);
+    }
   });
 
   it("fails without a refresh token, and never logs Microsoft's error body", async () => {

@@ -107,6 +107,7 @@ other than the owner signs in.
 | `g:owner` | owner `tenantId` (SET NX, once) | Finds the owner tenant (`OWNER_SECRET`, legacy device tokens) |
 | `g:ident:google:<sha256(sub)>` | `tenantId` | Sign-in lookup (Google `sub`, never email: emails change) |
 | `g:ident:gmail:<sha256(sub)>` | `tenantId` | One connected Google mailbox per tenant (§3.4) |
+| `g:ident:microsoft:<sha256(id)>` | `tenantId` | One connected Microsoft (Outlook) mailbox per tenant (Graph `/me` `id`, §3.4) |
 | `g:devtok:<sha256(token)>` | `{ tenantId, deviceId }` | Device-token lookup (replaces the per-prefix `devtok`) |
 | `g:sess:<sha256(sessionId)>` | `{ tenantId, deviceId, createdAt, lastSeenAt }` | Web sessions (§4.1) |
 | `g:pair:<sha256(code)>` | `{ tenantId, label }`, TTL | Pairing code → tenant |
@@ -188,7 +189,8 @@ Rules that keep the legacy prefix safe:
   moves Google's registered redirect URI to `/api/connections/google/callback`.
 - On callback, the connected provider account is shown on the Connections screen. One Google
   account may be connected to only one tenant (`g:ident:gmail:<sha256(sub)>`), so a customer
-  can't attach someone else's mailbox via a shared sign-in.
+  can't attach someone else's mailbox via a shared sign-in. The same holds for Microsoft
+  (`g:ident:microsoft:<sha256(id)>`, Graph `/me` user `id`; A3-iii).
 
 ### 3.5 Encryption and keys
 
@@ -207,7 +209,7 @@ sign-in within 5 minutes):
 3. Delete the DEK from the tenant record (crypto-shred: anything missed is unreadable).
 4. Delete global index entries: `g:devtok` for each device, `g:sess`, `g:ident:*` (read the
    connection's `accountId` before step 3, or let the takeover rule of A3-ii reclaim
-   `g:ident:gmail:` entries of a `deleting`/missing tenant), `g:push`,
+   `g:ident:gmail:`/`g:ident:microsoft:` entries of a `deleting`/missing tenant), `g:push`,
    `g:fcm`. Live `g:pair` codes have no tenant → codes index and are left to expire: the pair
    route refuses a code whose tenant is missing or not `active`.
 5. `SCAN MATCH ${REDIS_PREFIX}:t:<id>:*` and delete in batches (the `KV` interface gains `scanKeys`), then the
@@ -737,7 +739,21 @@ Multi-tenant accounts (before any second customer):
   claim. Flows get the platform base as a third `complete` argument; without it a customer flow
   never takes over and refuses. Known narrow race: a tenant's own concurrent disconnect and
   reconnect can leave its connection without an entry until the next connect.
-  Still to come in A3: the same for Microsoft (`g:ident:microsoft:`), Google sign-in, invite codes,
+  **A3-iii done 2026-12-14 (`crew/ms-ident`):** one Microsoft account per tenant
+  (`g:ident:microsoft:<sha256(id)>`). The Outlook callback reads Graph `/me`
+  (`$select=id,mail,userPrincipalName`) with the fresh access token and keys on the user object `id`
+  (a GUID for work/school, up to 16 hex for personal accounts, left-padded to 16; lower-cased; anything else → `failed`,
+  nothing saved, with or without `MICROSOFT_ALLOWED_EMAIL`, so the old "connect without a label"
+  fallback is gone). The claim, owner protection (`MICROSOFT_ALLOWED_EMAIL` and the owner's
+  pre-A3-iii Outlook connection by address; an old owner connection with neither id nor address
+  refuses every customer until the owner reconnects), orphan takeover, release on disconnect / account switch /
+  failed save, and the legacy-scope exemption are the Google rules, now shared in
+  `lib/connectors/account-claims.ts` (the Google flow uses it too, unchanged behaviour). No ID token:
+  the scopes stay `offline_access User.Read Mail.Read` (no `openid`). Microsoft has no revoke, so
+  disconnect releases right after deleting the token. The Outlook address (`mail`/UPN) is not
+  verified (an Entra admin can set it), so it is only a label and a refusal signal; nothing is
+  ever granted on it.
+  Still to come in A3: Google sign-in, invite codes,
   v2 sessions, per-tenant profile, session-auth pair-code, connector-request queue.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.

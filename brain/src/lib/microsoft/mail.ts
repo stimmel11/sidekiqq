@@ -369,6 +369,19 @@ export class OutlookMail {
     return msgs.sort((a, b) => at(a) - at(b)).map(toMessage);
   }
 
+  /**
+   * Who signed in (connect callback, accounts A3-iii): Graph's stable user object `id` (a GUID for
+   * work/school accounts, a 16-hex id for personal ones; unlike the address it doesn't change) and
+   * the mailbox address. `id` is absent when Graph didn't return a well-formed one.
+   */
+  async identity(): Promise<{ id?: string; email?: string }> {
+    const me = await this.get<{ id?: unknown; mail?: string | null; userPrincipalName?: string | null }>(buildUrl("/me", { $select: "id,mail,userPrincipalName" }));
+    const email = cleanEmail(me.mail, { allowPunycode: true }) ?? cleanEmail(me.userPrincipalName, { allowPunycode: true });
+    const id = normalizeGraphUserId(me.id);
+    if (!id && me.id !== undefined) console.warn(`[outlook] Graph /me returned an id in an unknown format (length ${typeof me.id === "string" ? me.id.length : typeof me.id})`);
+    return { ...(id ? { id } : {}), ...(email ? { email } : {}) };
+  }
+
   /** The connected mailbox's own address. */
   async account(): Promise<{ email?: string }> {
     const me = await this.get<{ mail?: string | null; userPrincipalName?: string | null }>(buildUrl("/me", { $select: "mail,userPrincipalName" }));
@@ -447,6 +460,22 @@ export class OutlookMail {
       throw new OutlookUnavailableError("unreadable reply");
     }
   }
+}
+
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PERSONAL_ID_RE = /^[0-9a-f]{1,16}$/;
+
+/**
+ * A Graph user object id in one canonical form, or undefined: a GUID (work/school) lower-cased, or a
+ * personal account's hex id lower-cased and left-padded to 16 (Graph may drop leading zeros).
+ * The two forms can't collide (a GUID has dashes).
+ */
+export function normalizeGraphUserId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const id = raw.toLowerCase();
+  if (GUID_RE.test(id)) return id;
+  if (PERSONAL_ID_RE.test(id)) return id.padStart(16, "0");
+  return undefined;
 }
 
 export function isGraphUrl(url: string): boolean {

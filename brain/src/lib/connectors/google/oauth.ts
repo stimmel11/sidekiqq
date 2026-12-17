@@ -4,10 +4,9 @@ import { pkcePair } from "../../crypto";
 import { issueOAuthState } from "../../platform/connect-legs";
 import { accountAllowlist, isAllowedAccount } from "../allowed-account";
 import { createOAuthClient, GOOGLE_SCOPES, type OAuth2Client, type StoredGoogle } from "../../google/auth";
-import { optional, required } from "../../env";
-import { globalKey, isCustomerTenantPrefix } from "../../platform/keys";
-import { accountIdFor, ConnectedAccountIndex, takeOverIfOrphaned } from "../../platform/connected-accounts";
-import { depsForTenant, ownerTenantDeps } from "../../tenancy";
+import { required } from "../../env";
+import { accountIdFor } from "../../platform/connected-accounts";
+import { claimConnectedAccount, isOwnersAllowlistedMailbox, releaseConnectedAccount } from "../account-claims";
 import type { ConnectResult, OAuthFlow } from "../oauth";
 
 /**
@@ -68,31 +67,18 @@ export const googleOAuth: OAuthFlow = {
       }
       // The owner's own mailbox is never attachable to a customer, even before the owner has
       // reconnected and so claimed it in the index below.
-      const ownerMailbox = optional("GOOGLE_ALLOWED_EMAIL")?.trim();
-      if (guard.kind === "none" && ownerMailbox && isCustomerTenantPrefix(deps.tenant.prefix) && isAllowedAccount(email, ownerMailbox)) {
-        return { code: "account_taken" };
-      }
+      if (isOwnersAllowlistedMailbox(deps, guard, "GOOGLE_ALLOWED_EMAIL", email)) return { code: "account_taken" };
 
       const previous = await deps.googleTokens.load();
       let refreshToken = tokens.refresh_token ?? undefined;
       if (!refreshToken && previous && isSameAccount(previous, accountId, email)) refreshToken = previous.refreshToken;
       if (!refreshToken) return { code: "no_refresh_token" };
 
-      // One Google account per tenant. The legacy owner scope (no tenant id: the owner record is
-      // unreadable) can't claim; it is the owner, already held to the allowlist above.
-      const tenantId = deps.tenant.id;
-      const nowMs = () => deps.clock().getTime();
-      const index = new ConnectedAccountIndex(deps.kv, "gmail", nowMs);
-      let fresh = false;
-      if (tenantId) {
-        if (isCustomerTenantPrefix(deps.tenant.prefix) && (await ownerHoldsUnclaimed(base, deps, accountId, email))) return { code: "account_taken" };
-        let claim = await index.claim(accountId, tenantId);
-        if (claim.kind === "taken") claim = await takeOverIfOrphaned(index, accountId, tenantId, (holder) => holderStillHas(base, holder, accountId), nowMs());
-        if (claim.kind === "taken") return { code: "account_taken" };
-        fresh = claim.fresh;
-      } else if (isCustomerTenantPrefix(deps.tenant.prefix)) {
-        return { code: "failed" };
-      }
+      // One Google account per tenant (lib/connectors/account-claims.ts). The legacy owner scope
+      // (no tenant id: the owner record is unreadable) can't claim; it is the owner, already held to
+      // the allowlist above.
+      const claim = await claimConnectedAccount(deps, base, "google", accountId, email);
+      if (claim.kind === "account_taken" || claim.kind === "failed") return { code: claim.kind };
 
       try {
         await deps.googleTokens.save({
@@ -103,12 +89,12 @@ export const googleOAuth: OAuthFlow = {
           connectedAt: deps.clock().toISOString(),
         });
       } catch (err) {
-        if (fresh && tenantId) await index.release(accountId, tenantId).catch(() => undefined);
+        if (claim.kind === "claimed" && claim.fresh) await releaseConnectedAccount(deps, "google", accountId);
         throw err;
       }
       // Switched to another Google account: let go of the old one (best effort).
-      if (tenantId && previous?.accountId && previous.accountId !== accountId) {
-        await index.release(previous.accountId, tenantId).catch((err) => console.warn("[google] could not release the previous account", (err as Error)?.name));
+      if (claim.kind === "claimed" && previous?.accountId && previous.accountId !== accountId) {
+        await releaseConnectedAccount(deps, "google", previous.accountId);
       }
       return { code: "connected", ...(email ? { account: email } : {}) };
     } catch (err) {
@@ -129,49 +115,6 @@ export const googleOAuth: OAuthFlow = {
     }
   },
 };
-
-/**
- * Whether the holder tenant still has this Google account (see takeOverIfOrphaned). Fails closed:
- * only a provably gone holder is `lost` — its `g:tenant` record absent or readable as `deleting`,
- * or its Google connection absent or readable and naming another account. The owner tenant is
- * never `lost`; an unreadable owner id, tenant record or connection, or any error, is `holds`.
- */
-async function holderStillHas(base: Deps, holderTenantId: string, accountId: string): Promise<"holds" | "lost"> {
-  try {
-    if (isCustomerTenantPrefix(base.tenant.prefix)) return "holds"; // no platform base: can't look, so never take over
-    const ownerId = await base.tenants.ownerTenantId();
-    if (ownerId === null || ownerId === holderTenantId) return "holds";
-    const raw = await base.kv.get(globalKey("tenant", holderTenantId));
-    if (raw === null) return "lost";
-    const status = (JSON.parse(raw) as { status?: unknown })?.status;
-    if (status === "deleting") return "lost";
-    if (status !== "active") return "holds";
-    const holder = await depsForTenant(base, holderTenantId);
-    if (!holder || holder.tenant.id !== holderTenantId) return "holds";
-    const found = await holder.connections.inspect("google");
-    if (found.kind === "missing") return "lost";
-    if (found.kind === "unreadable") return "holds";
-    return found.stored.accountId === accountId ? "holds" : "lost";
-  } catch (err) {
-    console.warn("[google] could not check an account holder; keeping its claim", (err as Error)?.name);
-    return "holds";
-  }
-}
-
-/**
- * The owner's connection saved before A3-ii (no `accountId`), or by the legacy scope (which can't
- * claim), has no index entry. A customer is still refused that account: same `accountId`, or no
- * `accountId` and the same address.
- */
-async function ownerHoldsUnclaimed(base: Deps, deps: Deps, accountId: string, email: string | undefined): Promise<boolean> {
-  if (isCustomerTenantPrefix(base.tenant.prefix)) return true; // no platform base: can't look, so refuse
-  const owner = await ownerTenantDeps(base);
-  if (owner.tenant.prefix === deps.tenant.prefix) return false;
-  const stored = await owner.connections.load("google");
-  if (!stored) return false;
-  if (stored.accountId) return stored.accountId === accountId;
-  return isAllowedAccount(email, stored.account ?? "");
-}
 
 /** Reusing the stored refresh token is only safe for the same Google account. */
 function isSameAccount(previous: StoredGoogle, accountId: string, email: string | undefined): boolean {
