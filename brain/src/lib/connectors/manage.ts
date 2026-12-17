@@ -1,6 +1,6 @@
-import { ConnectedAccountIndex } from "../platform/connected-accounts";
 import type { Deps } from "../deps";
 import { HttpError } from "../http";
+import { releaseConnectedAccount } from "./account-claims";
 import { CAPABILITY_LABEL, isCapabilityId, POLICY, TIER_LABEL, type CapabilityId, type Tier } from "./capabilities";
 import { oauthFlow } from "./oauth";
 import { effectiveCapabilities, type StoredConnection } from "./store";
@@ -145,15 +145,11 @@ export async function disconnect(deps: Deps, connectorId: string): Promise<{ ok:
   const connector = findConnector(deps, connectorId);
   const stored = await deps.connections.load(connector.id);
   await deps.connections.clear(connector.id);
-  // A3-ii: release the Google account only after the revoke below (a Google revoke kills the whole
-  // grant, so releasing first could let another tenant connect and then lose its fresh token).
-  // Best effort: an entry left behind is taken over once this tenant no longer holds the account.
-  const releaseAccount = async () => {
-    if (connector.id !== "google" || !stored?.accountId || !deps.tenant.id) return;
-    await new ConnectedAccountIndex(deps.kv, "gmail")
-      .release(stored.accountId, deps.tenant.id)
-      .catch((err) => console.warn("[connections] google: could not release the account index entry", (err as Error)?.name));
-  };
+  // A3-ii/A3-iii: release the provider account (Google, Microsoft) only after the revoke below (a
+  // Google revoke kills the whole grant, so releasing first could let another tenant connect and
+  // then lose its fresh token). Best effort: an entry left behind is taken over once this tenant
+  // no longer holds the account.
+  const releaseAccount = () => releaseConnectedAccount(deps, connector.id, stored?.accountId);
   if (stored?.status === "needs_reauth") {
     await releaseAccount();
     return { ok: true, revoked: true };

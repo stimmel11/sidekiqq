@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { sha256 } from "@/lib/crypto";
 import { google } from "googleapis";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setDeps, type Deps } from "@/lib/deps";
@@ -68,7 +69,7 @@ function withOutlook(deps: Deps, mail: string): Deps {
   const fn: FetchLike = async (url) =>
     url.startsWith("https://login.microsoftonline.com/")
       ? json({ token_type: "Bearer", access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/User.Read" })
-      : json({ mail, userPrincipalName: mail });
+      : json({ id: sha256(mail.toLowerCase()).slice(0, 16), mail, userPrincipalName: mail });
   const auth = new MicrosoftAuth(CFG, deps.connections, fn);
   return { ...deps, outlookAuth: () => auth };
 }
@@ -221,7 +222,8 @@ describe("Outlook connect with MICROSOFT_ALLOWED_EMAIL set", () => {
 
     const c = withOutlook(cdeps, "customer@contoso.com");
     let state = await c.connections.issueState("outlook", VERIFIER);
-    expect(await outlookOAuth.complete(c, new URLSearchParams({ code: "c", state }))).toEqual({ code: "connected", account: "customer@contoso.com" });
+    // `deps` = the platform base the callback leg passes (A3-iii looks up the owner's connection).
+    expect(await outlookOAuth.complete(c, new URLSearchParams({ code: "c", state }), deps)).toEqual({ code: "connected", account: "customer@contoso.com" });
     expect((await cdeps.connections.load("outlook"))?.account).toBe("customer@contoso.com");
 
     const o = withOutlook(await ownerTenantDeps(deps), "customer@contoso.com");
