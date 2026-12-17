@@ -739,14 +739,21 @@ const requestConnector = tool({
     if (builtIn) {
       return { logged: false, alreadySupported: builtIn, note: `${builtIn} is already built in. If it isn't working, the owner should connect or reconnect Google from the phone app.` };
     }
-    const { request, created } = await deps.repos.connectorRequests.add(input, { kind: "voice", device });
+    // The platform queue (g:connreq): the owner sees every tenant's requests; a customer's row carries
+    // only sha256(tenantId) and the request text.
+    const { request, created } = await deps.connectorRequests.add(input, { kind: "voice", device }, deps.tenant);
+    const note = request.fromOwner
+      ? created
+        ? "Logged as a new request. Tell the owner it's on the list for review, the build crew will build it as a pull request once they accept it, and nothing is connected until they merge it and connect the service."
+        : "This service was already requested; the request count went up. Tell the owner it's already on the list and nothing is connected yet."
+      : created
+        ? "Logged as a new request for the SideKiqq team to review. Tell the user it's on the list, and that nothing is connected until it has been built and they connect the service themselves."
+        : "This service was already requested; the request count went up. Tell the user it's already on the list for the SideKiqq team and nothing is connected yet.";
     return {
       logged: true,
       created,
       request: { id: request.id, service: request.service, status: request.status, requestCount: request.requestCount },
-      note: created
-        ? "Logged as a new request. Tell the owner it's on the list for review, the build crew will build it as a pull request once they accept it, and nothing is connected until they merge it and connect the service."
-        : "This service was already requested; the request count went up. Tell the owner it's already on the list and nothing is connected yet.",
+      note,
     };
   },
 });

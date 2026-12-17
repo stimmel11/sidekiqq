@@ -79,45 +79,45 @@ describe("request schemas", () => {
 describe("ConnectorRequestsRepo", () => {
   it("adds a new request with status new and dedupes repeats while open", async () => {
     const deps = setup();
-    const a = await deps.repos.connectorRequests.add(spotify, { kind: "voice", device: "watch" });
+    const a = await deps.connectorRequests.add(spotify, { kind: "voice", device: "watch" }, deps.tenant);
     expect(a.created).toBe(true);
     expect(a.request).toMatchObject({ service: "Spotify", serviceKey: "spotify", status: "new", requestCount: 1, source: { kind: "voice", device: "watch" } });
-    const b = await deps.repos.connectorRequests.add({ ...spotify, service: "spotify" }, { kind: "owner" });
+    const b = await deps.connectorRequests.add({ ...spotify, service: "spotify" }, { kind: "owner" }, deps.tenant);
     expect(b.created).toBe(false);
     expect(b.request.id).toBe(a.request.id);
     expect(b.request.requestCount).toBe(2);
-    expect(await deps.repos.connectorRequests.list()).toHaveLength(1);
+    expect(await deps.connectorRequests.list()).toHaveLength(1);
   });
 
   it("opens a fresh request after the old one was declined, and refuses to reopen a duplicate", async () => {
     const deps = setup();
-    const { request: first } = await deps.repos.connectorRequests.add(spotify, { kind: "owner" });
-    await deps.repos.connectorRequests.update(first.id, { status: "declined" });
-    const { request: second, created } = await deps.repos.connectorRequests.add(spotify, { kind: "owner" });
+    const { request: first } = await deps.connectorRequests.add(spotify, { kind: "owner" }, deps.tenant);
+    await deps.connectorRequests.update(first.id, { status: "declined" });
+    const { request: second, created } = await deps.connectorRequests.add(spotify, { kind: "owner" }, deps.tenant);
     expect(created).toBe(true);
     expect(second.id).not.toBe(first.id);
-    await expect(deps.repos.connectorRequests.update(first.id, { status: "accepted" })).rejects.toMatchObject({ status: 409, reason: "already_open" });
+    await expect(deps.connectorRequests.update(first.id, { status: "accepted" })).rejects.toMatchObject({ status: 409, reason: "already_open" });
   });
 
   it("caps open requests", async () => {
     const deps = setup();
     for (let i = 0; i < MAX_OPEN_CONNECTOR_REQUESTS; i++) {
-      await deps.repos.connectorRequests.add({ service: `Service ${i}`, purpose: "x", category: "other" }, { kind: "owner" });
+      await deps.connectorRequests.add({ service: `Service ${i}`, purpose: "x", category: "other" }, { kind: "owner" }, deps.tenant);
     }
-    await expect(deps.repos.connectorRequests.add(spotify, { kind: "owner" })).rejects.toMatchObject({ status: 429, reason: "too_many_open" });
+    await expect(deps.connectorRequests.add(spotify, { kind: "owner" }, deps.tenant)).rejects.toMatchObject({ status: 429, reason: "too_many_open" });
     // A repeat of an existing open request is still fine.
-    await expect(deps.repos.connectorRequests.add({ service: "service 3", purpose: "x", category: "other" }, { kind: "owner" })).resolves.toMatchObject({ created: false });
+    await expect(deps.connectorRequests.add({ service: "service 3", purpose: "x", category: "other" }, { kind: "owner" }, deps.tenant)).resolves.toMatchObject({ created: false });
   });
 
   it("needs a PR link for in_review and live, and clears fields with null", async () => {
     const deps = setup();
-    const { request } = await deps.repos.connectorRequests.add(spotify, { kind: "owner" });
-    await deps.repos.connectorRequests.update(request.id, { status: "accepted" });
-    await expect(deps.repos.connectorRequests.update(request.id, { status: "in_review" })).rejects.toMatchObject({ status: 400, reason: "needs_pr_url" });
-    const r = await deps.repos.connectorRequests.update(request.id, { status: "in_review", prUrl: PR, note: "Uses the Web API" });
+    const { request } = await deps.connectorRequests.add(spotify, { kind: "owner" }, deps.tenant);
+    await deps.connectorRequests.update(request.id, { status: "accepted" });
+    await expect(deps.connectorRequests.update(request.id, { status: "in_review" })).rejects.toMatchObject({ status: 400, reason: "needs_pr_url" });
+    const r = await deps.connectorRequests.update(request.id, { status: "in_review", prUrl: PR, note: "Uses the Web API" });
     expect(r).toMatchObject({ status: "in_review", prUrl: PR, note: "Uses the Web API" });
-    await expect(deps.repos.connectorRequests.update(request.id, { prUrl: null })).rejects.toMatchObject({ reason: "needs_pr_url" });
-    const cleared = await deps.repos.connectorRequests.update(request.id, { status: "building", prUrl: null, note: null });
+    await expect(deps.connectorRequests.update(request.id, { prUrl: null })).rejects.toMatchObject({ reason: "needs_pr_url" });
+    const cleared = await deps.connectorRequests.update(request.id, { status: "building", prUrl: null, note: null });
     expect(cleared.prUrl).toBeUndefined();
     expect(cleared.note).toBeUndefined();
   });
@@ -126,17 +126,17 @@ describe("ConnectorRequestsRepo", () => {
 describe("status transitions", () => {
   it("can't skip acceptance or jump straight to live", async () => {
     const deps = setup();
-    const { request } = await deps.repos.connectorRequests.add(spotify, { kind: "owner" });
+    const { request } = await deps.connectorRequests.add(spotify, { kind: "owner" }, deps.tenant);
     for (const status of ["building", "in_review", "live"] as const) {
-      await expect(deps.repos.connectorRequests.update(request.id, { status, prUrl: PR })).rejects.toMatchObject({ status: 409, reason: "bad_transition" });
+      await expect(deps.connectorRequests.update(request.id, { status, prUrl: PR })).rejects.toMatchObject({ status: 409, reason: "bad_transition" });
     }
-    expect((await deps.repos.connectorRequests.get(request.id))?.status).toBe("new");
+    expect((await deps.connectorRequests.get(request.id))?.status).toBe("new");
   });
 
   it("walks the happy path and lets a live request be reopened", async () => {
     const deps = setup();
-    const { request } = await deps.repos.connectorRequests.add(spotify, { kind: "owner" });
-    const repo = deps.repos.connectorRequests;
+    const { request } = await deps.connectorRequests.add(spotify, { kind: "owner" }, deps.tenant);
+    const repo = deps.connectorRequests;
     await repo.update(request.id, { status: "accepted" });
     await repo.update(request.id, { status: "building" });
     await repo.update(request.id, { status: "in_review", prUrl: PR });
@@ -160,7 +160,7 @@ describe("request_connector tool", () => {
     const body = JSON.parse(out.content);
     expect(body).toMatchObject({ logged: true, created: true, request: { service: "Spotify", status: "new" } });
     expect(body.note).toMatch(/nothing is connected/i);
-    const [row] = await deps.repos.connectorRequests.list();
+    const [row] = await deps.connectorRequests.list();
     expect(row?.source).toEqual({ kind: "voice", device: "watch" });
   });
 
@@ -168,20 +168,20 @@ describe("request_connector tool", () => {
     const deps = setup();
     const out = await executeTool("request_connector", { service: "Gmail", purpose: "Read my mail." }, ctx(deps));
     expect(JSON.parse(out.content)).toMatchObject({ logged: false, alreadySupported: "Gmail" });
-    expect(await deps.repos.connectorRequests.list()).toEqual([]);
+    expect(await deps.connectorRequests.list()).toEqual([]);
   });
 
   it("rejects a URL as the service", async () => {
     const deps = setup();
     const out = await executeTool("request_connector", { service: "https://evil.example/mcp", purpose: "x" }, ctx(deps));
     expect(out.isError).toBe(true);
-    expect(await deps.repos.connectorRequests.list()).toEqual([]);
+    expect(await deps.connectorRequests.list()).toEqual([]);
   });
 
   it("turns the open-request cap into a tool error", async () => {
     const deps = setup();
     for (let i = 0; i < MAX_OPEN_CONNECTOR_REQUESTS; i++) {
-      await deps.repos.connectorRequests.add({ service: `Service ${i}`, purpose: "x", category: "other" }, { kind: "owner" });
+      await deps.connectorRequests.add({ service: `Service ${i}`, purpose: "x", category: "other" }, { kind: "owner" }, deps.tenant);
     }
     const out = await executeTool("request_connector", spotify, ctx(deps));
     expect(out).toMatchObject({ isError: true });
@@ -223,7 +223,7 @@ describe("/api/connector-requests (owner)", () => {
     const deps = setup();
     for (let i = 0; i < MAX_OPEN_CONNECTOR_REQUESTS; i++) {
       deps.setNow(new Date(NOW.getTime() + i * 1000));
-      await deps.repos.connectorRequests.add({ service: `Service ${i}`, purpose: "x", category: "other" }, { kind: "owner" });
+      await deps.connectorRequests.add({ service: `Service ${i}`, purpose: "x", category: "other" }, { kind: "owner" }, deps.tenant);
     }
     const all = await (await GET(req("GET", "/api/connector-requests", { headers: OWNER }), NO_PARAMS)).json();
     expect(all.items[0].service).toBe(`Service ${MAX_OPEN_CONNECTOR_REQUESTS - 1}`);

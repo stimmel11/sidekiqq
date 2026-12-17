@@ -1,0 +1,1 @@
+- 2026-12-17: Accounts A3 connector-request queue (`crew/connreq-queue`): every tenant's connector requests go to the platform queue `g:connreq` with `sha256(tenantId)` + request text only; owner API lists all, customers get only their own rows (store method, no route yet); per-requester de-dup and caps; owner legacy rows copied in once. 1487 brain tests.

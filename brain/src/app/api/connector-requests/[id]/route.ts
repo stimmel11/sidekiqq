@@ -12,6 +12,6 @@ export const dynamic = "force-dynamic";
 export const PATCH = withOwner<{ id: string }>(async (req, { deps, params }) => {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(params.id)) throw new HttpError(404, "no such connector request", "not_found");
   const patch = await parseJson(req, UpdateConnectorRequestSchema);
-  const request = await deps.repos.connectorRequests.update(params.id, patch);
+  const request = await deps.connectorRequests.update(params.id, patch);
   return json({ request });
 });

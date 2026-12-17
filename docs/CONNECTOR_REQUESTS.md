@@ -24,7 +24,21 @@ Allowed changes: `new` → `accepted`/`declined`; `accepted` → `building`/`in_
 so a request can't reach building, review or live without being accepted.
 
 Asking again for a service that has an open request bumps `requestCount` instead of adding a row.
-At most 50 requests are open at once. Requests for services that are already built in (Gmail,
+De-duplication is per requester: the owner's ask and a customer's ask for the same service are
+separate rows.
+
+**Platform queue (accounts A3, `crew/connreq-queue`).** Every tenant's requests live in one platform
+hash, `g:connreq` (docs/WEBAPP.md §3.3), not under the tenant's prefix. A row is the request plus
+`tenant` (`sha256(tenantId)`, or `null` for an owner row made before the owner tenant record existed)
+and `fromOwner`; nothing else about the tenant is stored. The owner API lists every tenant's rows; a
+customer will see only its own, without `note`, `prUrl`, `tenant` or `source`
+(`ConnectorRequestQueue.listForTenant`; no customer route yet, it comes with web sign-in). The
+owner's pre-queue rows (`<REDIS_PREFIX>:connector_requests`) are copied in once, with their ids, on
+the first queue call; the old hash is left in place and no longer written. Only the owner changes a
+row's status.
+
+Caps on open requests: the owner 50, each customer 10 (`429 too_many_open`), and 500 in the whole
+queue (`429 queue_full`, with a message that names no count). Requests for services that are already built in (Gmail,
 Google Calendar, Drive, Contacts) are not logged; the assistant says to connect Google instead.
 De-duplication is read-then-write, not atomic: two simultaneous asks for one service could add two
 rows (single owner, so rare; decline the extra one).
@@ -52,14 +66,14 @@ rows (single owner, so rare; decline the extra one).
 
 | Method | Path | Body → Returns |
 |---|---|---|
-| GET | /api/connector-requests?status=<status> | → `{ "items": ConnectorRequest[] }`, newest first |
-| POST | /api/connector-requests | `{ "service", "purpose", "category"? }` → `201 { "request", "created": true }`, or `200` with `created: false` for a repeat; `409 already_supported` for built-ins; `429 too_many_open` |
+| GET | /api/connector-requests?status=<status> | → `{ "items": ConnectorRequest[] }`, newest first, every tenant's rows |
+| POST | /api/connector-requests | `{ "service", "purpose", "category"? }` → `201 { "request", "created": true }`, or `200` with `created: false` for a repeat; `409 already_supported` for built-ins; `429 too_many_open` / `queue_full`. Always the owner's own request |
 | PATCH | /api/connector-requests/:id | `{ "status"?, "prUrl"?: string\|null, "note"?: string\|null }` → `{ "request" }`; `400 needs_pr_url`; `409 bad_transition`; `409 already_open` when reopening would duplicate an open request |
 
 `ConnectorRequest`: `id`, `service`, `serviceKey` (normalised for de-dup), `purpose`, `category`
 (`email`|`calendar`|`contacts`|`files`|`video`|`messaging`|`grocery`|`tasks`|`other`), `status`,
 `source` (`{ kind: "voice", device }` or `{ kind: "owner" }`), `requestCount`, `prUrl`?, `note`?,
-`createdAt`, `updatedAt`.
+`createdAt`, `updatedAt`, plus (queue rows) `tenant` (64 hex or `null`) and `fromOwner`.
 
 ## Crew pickup (how a request becomes a PR)
 
