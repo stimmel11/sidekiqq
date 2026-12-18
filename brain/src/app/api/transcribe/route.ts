@@ -1,6 +1,6 @@
 import { withPrincipal } from "@/lib/auth";
 import { HttpError, json } from "@/lib/http";
-import { TranscriptionError } from "@/lib/transcribe";
+import { TranscriptionError, transcriptionVocabulary } from "@/lib/transcribe";
 import { assertContractWav, parseWav, WavError } from "@/lib/transcribe/wav";
 
 export const runtime = "nodejs";
@@ -28,7 +28,9 @@ export const POST = withPrincipal(async (req, { deps }) => {
   }
 
   try {
-    const text = await deps.transcriber().transcribe(audio);
+    // This tenant's hint only: the owner's TRANSCRIBE_VOCABULARY/name never reach a customer's request.
+    const vocabulary = await transcriptionVocabulary(deps.profile);
+    const text = await deps.transcriber().transcribe(audio, { vocabulary });
     return json({ text });
   } catch (err) {
     if (err instanceof TranscriptionError) {
