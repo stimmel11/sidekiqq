@@ -1,0 +1,1 @@
+- 2026-12-18: Accounts A3 per-tenant transcription vocabulary (`crew/transcribe-vocab`): `/api/transcribe` passes each tenant's own hint (owner: `TRANSCRIBE_VOCABULARY`, else SideKiqq + owner name; customers: SideKiqq + their profile name), never the owner's list to a customer; providers take it per call. No API changes. 1523 brain tests.

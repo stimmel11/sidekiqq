@@ -132,6 +132,18 @@ export class ProfileStore {
     return (await this.defaultsKind()) === "owner" ? ownerProfileDefaults() : customerProfileDefaults();
   }
 
+  /**
+   * Whether this tenant gets the owner's env-wide settings (e.g. `TRANSCRIBE_VOCABULARY`). Never
+   * throws: anything unreadable is "customer", so the owner's values never leak to a customer.
+   */
+  async kind(): Promise<ProfileDefaultsKind> {
+    try {
+      return (await this.defaultsKind()) === "owner" ? "owner" : "customer";
+    } catch {
+      return "customer";
+    }
+  }
+
   /** The stored fields only (each re-validated; a bad field reads as unset). Throws when KV fails. */
   async stored(): Promise<Partial<TenantProfile>> {
     const raw = await this.kv.get(this.key());
@@ -168,6 +180,21 @@ export class ProfileStore {
     } catch (err) {
       console.warn("[profile] profile unreadable; using defaults", (err as Error)?.message);
       return this.defaults().catch(() => customerProfileDefaults());
+    }
+  }
+
+  /**
+   * `resolve()` plus which defaults applied, from one owner check (so a caller that also needs the
+   * kind doesn't read `g:owner` twice and can't get two different answers). Never throws.
+   */
+  async resolveWithKind(): Promise<{ kind: ProfileDefaultsKind; profile: TenantProfile }> {
+    const kind = await this.kind();
+    const defaults = kind === "owner" ? ownerProfileDefaults() : customerProfileDefaults();
+    try {
+      return { kind, profile: { ...defaults, ...(await this.stored()) } };
+    } catch (err) {
+      console.warn("[profile] profile unreadable; using defaults", (err as Error)?.message);
+      return { kind, profile: defaults };
     }
   }
 

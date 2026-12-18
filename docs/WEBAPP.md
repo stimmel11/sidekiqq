@@ -774,8 +774,14 @@ Multi-tenant accounts (before any second customer):
   says `{{OWNER_NAME}}` (filled per tenant, "the owner" when unset, so the block stays cacheable per
   tenant). `/api/ask` (runtime context, clock, zone-less tool dates), briefs and Top 5, the email scan
   and calendar-invite read-backs read the profile (`resolve()`: a store failure gives that tenant's
-  defaults). No route sets it yet: sign-up and an Account screen will. Before customers reach
-  `/api/transcribe`, the `TRANSCRIBE_VOCABULARY` default (which names the owner) must go per tenant.
+  defaults). No route sets it yet: sign-up and an Account screen will.
+  **A3 per-tenant transcription vocabulary done 2026-12-18 (`crew/transcribe-vocab`):**
+  `/api/transcribe` passes the caller's tenant hint per request (`transcriptionVocabulary`,
+  `TranscribeOptions.vocabulary` replaces the provider's built-in list; `transcriberFromEnv` no
+  longer bakes `TRANSCRIBE_VOCABULARY` in). Owner tenant: `TRANSCRIBE_VOCABULARY`, else SideKiqq +
+  the owner's profile name. Every other tenant, or one whose owner check (`ProfileStore.kind()`) or
+  profile can't be read: SideKiqq + its own profile name only. Terms are trimmed, de-duplicated,
+  ≤ 100 characters, at most 50.
   **A3 connector-request queue done 2026-12-17 (`crew/connreq-queue`):**
   `lib/platform/connector-requests.ts` (`ConnectorRequestQueue` on `PlatformDeps.connectorRequests`).
   Every tenant's `request_connector` asks and the owner's `POST /api/connector-requests` go to
@@ -788,7 +794,7 @@ Multi-tenant accounts (before any second customer):
   `<root>:connector_requests` rows are copied in once (ids kept, `g:connreq:imported` marker,
   60 s `import-lock`); the old hash stays for rollback and is no longer written.
   Still to come in A3: Google sign-in,
-  v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env readers),
+  v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env time-zone readers),
   session-auth pair-code.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
