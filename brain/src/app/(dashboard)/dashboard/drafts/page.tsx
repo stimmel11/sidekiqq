@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Notice } from "@/components/ui/Notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getDeps } from "@/lib/deps";
-import { formatDateTime, plural } from "@/lib/dashboard/format";
+import { dashboardTimeZone, formatDateTime, plural } from "@/lib/dashboard/format";
 import { requireOwnerSession } from "@/lib/dashboard/owner";
 
 export const metadata: Metadata = { title: "Drafts" };
@@ -21,7 +21,9 @@ export default async function DraftsPage({ searchParams }: { searchParams: Promi
   await requireOwnerSession();
   const key = (await searchParams).done ?? "";
   const done = Object.hasOwn(DONE, key) ? DONE[key] : undefined;
-  const drafts = (await getDeps().repos.drafts.listPending()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const deps = getDeps();
+  const tz = await dashboardTimeZone(deps);
+  const drafts = (await deps.repos.drafts.listPending()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
   return (
     <>
@@ -54,7 +56,7 @@ export default async function DraftsPage({ searchParams }: { searchParams: Promi
                 </span>
                 <span className="text-body text-text-muted">{d.kind === "calendar_invite" ? "Invite" : "To"} {d.to.join(", ")}</span>
                 <span className="line-clamp-2 text-small text-text-muted">{d.body}</span>
-                <span className="mt-1 font-mono text-data text-text-muted">drafted {formatDateTime(d.createdAt)}</span>
+                <span className="mt-1 font-mono text-data text-text-muted">drafted {formatDateTime(d.createdAt, tz)}</span>
               </Link>
             </li>
           ))}
