@@ -1,6 +1,5 @@
 import type { KV } from "../kv";
 import { CommitmentSchema, StoredCommitmentSchema, type Commitment, type Confidence, type StoredCommitment } from "../models";
-import { config } from "../env";
 import { newId, normalizeDate, normalizeOwnerDate, sameClient, slugify } from "../util";
 import { Collection } from "./collection";
 
@@ -49,7 +48,16 @@ export function commitmentFingerprint(c: Pick<NewCommitment, "who" | "what" | "s
 
 export class CommitmentsRepo {
   private readonly col: Collection<StoredCommitment>;
-  constructor(kv: KV, prefix: string, private readonly clock: () => Date = () => new Date()) {
+  /**
+   * `timeZone`: the tenant's IANA zone (lib/profile.ts `resolve()`), read per write so a profile
+   * change applies at once. Required: a repo never falls back to the owner's OWNER_TIMEZONE.
+   */
+  constructor(
+    kv: KV,
+    prefix: string,
+    private readonly clock: () => Date,
+    private readonly timeZone: () => Promise<string>,
+  ) {
     this.col = new Collection(kv, prefix, "commitments", StoredCommitmentSchema);
   }
 
@@ -64,7 +72,7 @@ export class CommitmentsRepo {
     if (existing) return { commitment: existing, created: false };
 
     const now = this.clock().toISOString();
-    const dueAt = this.due(input.dueAt);
+    const dueAt = await this.due(input.dueAt);
     const record: StoredCommitment = {
       id: newId("cmt"),
       who: input.who,
@@ -84,9 +92,10 @@ export class CommitmentsRepo {
     return { commitment: await this.col.put(record), created: true };
   }
 
-  /** Zone-less / date-only due dates are owner-local (America/Denver), never server UTC. */
-  private due(s: string | undefined): string | undefined {
-    return normalizeOwnerDate(s, { timeZone: config.ownerTimezone(), dateOnly: "endOfDay" });
+  /** Zone-less / date-only due dates are in the tenant's own zone, never server UTC. Already-zoned ISO is kept. */
+  private async due(s: string | undefined): Promise<string | undefined> {
+    if (s === undefined) return undefined;
+    return normalizeOwnerDate(s, { timeZone: await this.timeZone(), dateOnly: "endOfDay" });
   }
 
   get(id: string) {
@@ -107,7 +116,7 @@ export class CommitmentsRepo {
       delete next.dueAt;
       next.dueInferred = false;
     } else if (patch.dueAt !== undefined) {
-      const d = this.due(patch.dueAt);
+      const d = await this.due(patch.dueAt);
       if (d) next.dueAt = d;
     }
     if (patch.dueInferred !== undefined && next.dueAt) next.dueInferred = patch.dueInferred;

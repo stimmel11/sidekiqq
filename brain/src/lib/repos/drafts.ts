@@ -1,5 +1,4 @@
 import { assertReadbackFits, buildReadback } from "../connectors/readback";
-import { config } from "../env";
 import type { KV } from "../kv";
 import { DraftSchema, type Draft } from "../models";
 import { newId } from "../util";
@@ -20,20 +19,22 @@ export class DraftsRepo {
   constructor(
     private readonly kv: KV,
     private readonly prefix: string,
-    private readonly clock: () => Date = () => new Date(),
-    private readonly timeZone: () => string = config.ownerTimezone,
+    private readonly clock: () => Date,
+    /** The tenant's IANA zone (lib/profile.ts `resolve()`); never the owner's env zone for another tenant. */
+    private readonly timeZone: () => Promise<string>,
   ) {
     this.col = new Collection(kv, prefix, "drafts", DraftSchema);
   }
 
   /**
    * `opts.timeZone`: the tenant's zone for the read-back's times (calendar invites; lib/profile.ts).
-   * Without it the repo's default (OWNER_TIMEZONE) is used, which is right only for the owner.
+   * Without it the repo's own tenant zone is read (the profile, so the owner still gets OWNER_TIMEZONE by default).
    */
   async create(input: NewDraft, opts: { timeZone?: string } = {}): Promise<Draft> {
     const kind = input.kind ?? "email";
     const cc = input.cc ?? [];
     const { readback: _ignored, ...fields } = input as NewDraft & { readback?: unknown };
+    const timeZone = opts.timeZone ?? (await this.timeZone());
     return this.col.put({
       ...fields,
       kind,
@@ -42,7 +43,7 @@ export class DraftsRepo {
       readback: assertReadbackFits(
         buildReadback(
           { kind, to: input.to, cc, subject: input.subject, ...(input.when ? { when: input.when } : {}), ...(input.conference ? { conference: input.conference } : {}), ...(input.location ? { location: input.location } : {}) },
-          opts.timeZone ?? this.timeZone(),
+          timeZone,
         ),
       ),
       id: newId("drf"),

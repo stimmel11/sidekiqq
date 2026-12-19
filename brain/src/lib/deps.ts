@@ -138,9 +138,12 @@ export function tenantDeps(platform: PlatformDeps, tenant: TenantScope): TenantD
   const prefix = tenant.prefix;
   if (!prefix) throw new Error("tenant prefix is required");
   const prefixOf = tenantPrefixLookup(platform.tenants);
+  const profile = new ProfileStore(kv, prefix, profileDefaultsKind({ id: tenant.id, prefix }, () => platform.tenants.ownerTenantId()), clock);
   const repos = createRepos(kv, {
     prefix,
     clock,
+    // Zone-less due dates and read-back times use THIS tenant's zone (owner: OWNER_TIMEZONE unless stored; customers: UTC unless set).
+    timeZone: async () => (await profile.resolve()).timezone,
     tenantId: tenant.id,
     tenantPrefixOf: prefixOf,
     conversationTtlSeconds: config.conversationTtlSeconds(),
@@ -200,7 +203,7 @@ export function tenantDeps(platform: PlatformDeps, tenant: TenantScope): TenantD
       })),
     webPushSubs: new WebPushStore(kv, prefix, keyRingFromEnv, { tenantId: tenant.id, prefixOf }),
     alertSettings: new AlertSettingsStore(kv, prefix),
-    profile: new ProfileStore(kv, prefix, profileDefaultsKind({ id: tenant.id, prefix }, () => platform.tenants.ownerTenantId()), clock),
+    profile,
   };
   return self;
 }
