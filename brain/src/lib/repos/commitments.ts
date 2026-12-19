@@ -1,6 +1,6 @@
 import type { KV } from "../kv";
 import { CommitmentSchema, StoredCommitmentSchema, type Commitment, type Confidence, type StoredCommitment } from "../models";
-import { newId, normalizeDate, normalizeOwnerDate, sameClient, slugify } from "../util";
+import { dateNeedsZone, newId, normalizeDate, normalizeOwnerDate, sameClient, slugify } from "../util";
 import { Collection } from "./collection";
 
 export type CommitmentFilter = "open" | "overdue" | "all";
@@ -95,7 +95,9 @@ export class CommitmentsRepo {
   /** Zone-less / date-only due dates are in the tenant's own zone, never server UTC. Already-zoned ISO is kept. */
   private async due(s: string | undefined): Promise<string | undefined> {
     if (s === undefined) return undefined;
-    return normalizeOwnerDate(s, { timeZone: await this.timeZone(), dateOnly: "endOfDay" });
+    // Only read the profile when the zone matters (tools and the scanner already hand us zoned ISO).
+    const timeZone = dateNeedsZone(s) ? await this.timeZone() : "UTC";
+    return normalizeOwnerDate(s, { timeZone, dateOnly: "endOfDay" });
   }
 
   get(id: string) {

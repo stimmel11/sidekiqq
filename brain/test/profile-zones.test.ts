@@ -3,7 +3,9 @@ import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { legacyOwnerScope, tenantDeps } from "@/lib/deps";
 import { dashboardTimeZone, formatDateTime, formatDay, formatLongToday } from "@/lib/dashboard/format";
-import { ProfileStore } from "@/lib/profile";
+import { ProfileStore, profileDefaultsKind } from "@/lib/profile";
+import { dateNeedsZone } from "@/lib/util";
+import { platformRoot } from "@/lib/platform/keys";
 import { CommitmentsRepo } from "@/lib/repos/commitments";
 import { DraftsRepo } from "@/lib/repos/drafts";
 import { customerTenantDeps } from "@/lib/tenancy";
@@ -58,6 +60,26 @@ describe("CommitmentsRepo uses the zone it is given", () => {
   });
 });
 
+describe("the zone is read only when it matters", () => {
+  const boom = async (): Promise<string> => {
+    throw new Error("zone read");
+  };
+
+  it("dateNeedsZone: date-only and zone-less datetimes only", () => {
+    for (const v of ["2026-10-20", "2026-10-20T09:00", "2026-10-20 09:00:00", "2026-10-20T09:00:00.123", " 2026-10-20 "]) expect(dateNeedsZone(v)).toBe(true);
+    for (const v of ["2026-10-20T09:00:00Z", "2026-10-20T09:00:00-06:00", "Friday", "", undefined, null]) expect(dateNeedsZone(v)).toBe(false);
+  });
+
+  it("zoned ISO due dates and email drafts don't read the profile", async () => {
+    const kv = new MemoryKV(() => NOW.getTime());
+    const commitments = new CommitmentsRepo(kv, "sk:t:z", () => NOW, boom);
+    const { commitment } = await commitments.add({ who: "Dana", what: "x", dueAt: "2026-10-20T09:00:00-06:00", source: src, confidence: "CONFIRMED" });
+    expect(commitment.dueAt).toBe("2026-10-20T15:00:00.000Z");
+    const drafts = new DraftsRepo(kv, "sk:t:z", () => NOW, boom);
+    expect((await drafts.create({ to: ["dana@acme.com"], subject: "Hi", body: "Hello" })).readback).toContain("dana@acme.com");
+  });
+});
+
 describe("DraftsRepo read-backs use the tenant zone by default", () => {
   const invite = { kind: "calendar_invite" as const, to: ["dana@acme.com"], subject: "Sync", body: "", when: { start: "2026-11-03T21:00:00Z", end: "2026-11-03T21:30:00Z" } };
 
@@ -96,6 +118,24 @@ describe("tenantDeps wires the profile zone into the repos", () => {
     await owner.profile.set({ timezone: "Europe/Berlin" });
     const { commitment } = await owner.repos.commitments.add({ who: "Dana", what: "x", dueAt: "2026-10-20", source: src, confidence: "CONFIRMED" });
     expect(commitment.dueAt).toBe("2026-10-20T21:59:00.000Z"); // 23:59 CEST
+  });
+});
+
+describe("owner on a customer-shaped prefix", () => {
+  it("gets OWNER_TIMEZONE when g:owner names it, UTC (customer defaults) when g:owner is unreadable", async () => {
+    process.env.OWNER_TIMEZONE = "America/Denver";
+    const kv = new MemoryKV(() => NOW.getTime());
+    const repoFor = (ownerId: () => Promise<string | null>) => {
+      const prefix = `${platformRoot()}:t:own`;
+      const profile = new ProfileStore(kv, prefix, profileDefaultsKind({ id: "own", prefix }, ownerId), () => NOW);
+      return new CommitmentsRepo(kv, prefix, () => NOW, async () => (await profile.resolve()).timezone);
+    };
+    const named = await repoFor(async () => "own").add({ who: "Dana", what: "a", dueAt: "2026-10-20", source: src, confidence: "CONFIRMED" });
+    expect(named.commitment.dueAt).toBe("2026-10-21T05:59:00.000Z");
+    const unreadable = await repoFor(async () => {
+      throw new Error("kv down");
+    }).add({ who: "Dana", what: "b", dueAt: "2026-10-20", source: src, confidence: "CONFIRMED" });
+    expect(unreadable.commitment.dueAt).toBe("2026-10-20T23:59:00.000Z");
   });
 });
 

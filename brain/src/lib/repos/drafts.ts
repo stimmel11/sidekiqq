@@ -34,7 +34,8 @@ export class DraftsRepo {
     const kind = input.kind ?? "email";
     const cc = input.cc ?? [];
     const { readback: _ignored, ...fields } = input as NewDraft & { readback?: unknown };
-    const timeZone = opts.timeZone ?? (await this.timeZone());
+    // The zone only shows in a read-back with times (calendar kinds); skip the profile read otherwise.
+    const timeZone = opts.timeZone ?? (input.when ? await this.timeZone() : "UTC");
     return this.col.put({
       ...fields,
       kind,

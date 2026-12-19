@@ -1,0 +1,1 @@
+- 2026-12-19: Accounts A3 profile zones (`crew/profile-zones`): due dates, invite read-backs and the dashboard use the tenant profile's zone instead of `OWNER_TIMEZONE` (owner unchanged unless a zone is stored; customers UTC until set); static test keeps env reads in `env.ts`/`profile.ts`. No API changes. 1535 brain tests.
