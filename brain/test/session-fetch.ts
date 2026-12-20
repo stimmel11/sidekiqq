@@ -1,5 +1,7 @@
 import { NextRequest } from "next/server";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { getDeps } from "@/lib/deps";
+import { signSession } from "./session-helpers";
 import type { FetchLike } from "@/lib/dashboard/browser-api";
 import { POST as approve } from "@/app/api/drafts/[id]/approve/route";
 import { POST as discard } from "@/app/api/drafts/[id]/discard/route";
@@ -32,10 +34,12 @@ const REGISTER = /^\/api\/devices\/register$/;
 const ALERTS = /^\/api\/alerts$/;
 
 export async function sessionFetch(opts: { secret?: string; headers?: Record<string, string> } = {}): Promise<SessionFetch> {
-  const cookie = `${SESSION_COOKIE}=${(await signSession(opts.secret ?? process.env.SESSION_SECRET!)).value}`;
+  // Issued on the first request, into whatever store setDeps() holds by then.
+  let cookie: string | null = null;
   const calls: SessionFetch["calls"] = [];
   const fn = (async (path: string, init: RequestInit) => {
     calls.push({ path, init });
+    cookie ??= `${SESSION_COOKIE}=${(await signSession(getDeps(), opts.secret ?? process.env.SESSION_SECRET!)).value}`;
     const headers = new Headers(init.headers);
     headers.set("cookie", cookie);
     headers.set("origin", "http://localhost:3000");

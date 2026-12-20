@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setDeps } from "@/lib/deps";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { signSession } from "./session-helpers";
 import { makeDeps, type TestDeps } from "./fakes";
 
 /** Dashboard server actions behind the Connections screen: session required, codes only in redirects. */
@@ -77,9 +78,9 @@ describe("Connections server actions", () => {
 
   it("toggles one capability, refuses anything the connector doesn't offer", async () => {
     const { setCapabilityAction } = await import("@/app/(dashboard)/dashboard/actions");
-    jar.set(SESSION_COOKIE, (await signSession(SECRET)).value);
     const deps = makeDeps();
     setDeps(deps);
+    jar.set(SESSION_COOKIE, (await signSession(deps, SECRET)).value);
     await connect(deps);
     expect(await redirectOf(setCapabilityAction(form({ connectorId: "google", capability: "files.read", on: "0" })))).toBe("/dashboard/connections?done=saved");
     expect((await deps.connections.load("google"))?.enabled).toEqual(["email.read", "email.draft", "calendar.read", "calendar.invite.prepare", "contacts.lookup"]);
@@ -93,9 +94,9 @@ describe("Connections server actions", () => {
 
   it("disconnect needs the dialog's confirm value; connect redirects to Google", async () => {
     const { disconnectConnectorAction, connectConnectorAction } = await import("@/app/(dashboard)/dashboard/actions");
-    jar.set(SESSION_COOKIE, (await signSession(SECRET)).value);
     const deps = makeDeps();
     setDeps(deps);
+    jar.set(SESSION_COOKIE, (await signSession(deps, SECRET)).value);
     await connect(deps);
     expect(await disconnectConnectorAction(undefined, form({ connectorId: "google" }))).toMatchObject({ error: expect.any(String) });
     expect(await deps.connections.load("google")).not.toBeNull();

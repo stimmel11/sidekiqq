@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { nextWithShellHeaders } from "../pwa/shell";
-import { SESSION_COOKIE, sessionSecretFromEnv, verifySession } from "./session";
+import { LEGACY_SESSION_COOKIE, SESSION_COOKIE, sessionSecretFromEnv, verifySession } from "./session";
 
 /**
  * Edge-safe guard for the owner dashboard, called from src/middleware.ts.
  * Every /dashboard page and every server action posted to one (actions POST to the page URL)
- * requires a valid session cookie. Server actions re-check the session themselves as well.
+ * requires a validly signed v2 session cookie. This is the edge pre-check only (no data store):
+ * pages and server actions check the session record themselves (`requireOwnerSession`).
  */
 
 export const DASHBOARD_PREFIX = "/dashboard";
@@ -42,5 +43,6 @@ export async function dashboardGuard(req: NextRequest, env: Record<string, strin
   const res = NextResponse.redirect(url, 303);
   res.headers.set("Cache-Control", "no-store");
   if (req.cookies.has(SESSION_COOKIE)) res.cookies.delete(SESSION_COOKIE);
+  if (req.cookies.has(LEGACY_SESSION_COOKIE)) res.cookies.delete(LEGACY_SESSION_COOKIE);
   return res;
 }

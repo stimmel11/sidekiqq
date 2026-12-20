@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { setDeps } from "@/lib/deps";
 import { makeDeps } from "./fakes";
-import { SESSION_COOKIE, SESSION_TTL_SECONDS, sessionCookieOptions, signSession, verifySession, sessionSecretFromEnv } from "@/lib/dashboard/session";
+import { LEGACY_SESSION_COOKIE, newSessionId, SESSION_COOKIE, sessionCookieOptions, sessionIdFromToken, signSessionId, verifySession, sessionSecretFromEnv } from "@/lib/dashboard/session";
+import { signedOnly } from "./session-helpers";
 import { safeNextPath, isDashboardPath } from "@/lib/dashboard/guard";
 import { middleware, config as middlewareConfig } from "@/middleware";
 import { draftFingerprint } from "@/lib/confirmation";
@@ -14,60 +15,55 @@ const SECRET = "test-session-secret-0123456789abcdef";
 
 // ----------------------------------------------------------------------------- session
 
-describe("dashboard session cookie", () => {
-  const now = new Date("2026-10-21T12:00:00Z");
-
-  it("signs and verifies a 7-day session", async () => {
-    const t = await signSession(SECRET, now);
-    expect(t.value).toMatch(/^v1\.\d+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
-    expect(t.expiresAt.getTime() - now.getTime()).toBe(SESSION_TTL_SECONDS * 1000);
-    expect(await verifySession(t.value, SECRET, now)).toBe(true);
-    expect(await verifySession(t.value, SECRET, new Date(now.getTime() + 6.9 * 86_400_000))).toBe(true);
-  });
-
-  it("rejects expired sessions", async () => {
-    const t = await signSession(SECRET, now);
-    expect(await verifySession(t.value, SECRET, new Date(now.getTime() + SESSION_TTL_SECONDS * 1000 + 1))).toBe(false);
+describe("dashboard session cookie (v2 token)", () => {
+  it("signs v2.<id>.<sig> and verifies only the signature (the record is the session)", async () => {
+    const id = newSessionId();
+    expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const value = await signSessionId(SECRET, id);
+    expect(value).toMatch(/^v2\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/);
+    expect(await sessionIdFromToken(value, SECRET)).toBe(id);
+    expect(await verifySession(value, SECRET)).toBe(true);
+    expect(newSessionId()).not.toBe(id);
   });
 
   it("rejects a different secret", async () => {
-    const t = await signSession(SECRET, now);
-    expect(await verifySession(t.value, `${SECRET}x`, now)).toBe(false);
-    expect(await verifySession(t.value, null, now)).toBe(false);
+    const value = await signedOnly(SECRET);
+    expect(await verifySession(value, `${SECRET}x`)).toBe(false);
+    expect(await verifySession(value, null)).toBe(false);
   });
 
-  it("rejects tampering with the expiry, nonce or signature", async () => {
-    const t = await signSession(SECRET, now);
-    const [v, exp, nonce, sig] = t.value.split(".") as [string, string, string, string];
-    const later = String(Number(exp) + 60);
-    expect(await verifySession([v, later, nonce, sig].join("."), SECRET, now)).toBe(false);
-    expect(await verifySession([v, exp, `${nonce}A`, sig].join("."), SECRET, now)).toBe(false);
+  it("rejects tampering with the id or signature, and v1 tokens", async () => {
+    const value = await signedOnly(SECRET);
+    const [v, id, sig] = value.split(".") as [string, string, string];
+    const other = newSessionId();
+    expect(await verifySession([v, other, sig].join("."), SECRET)).toBe(false);
     const flipped = sig.slice(0, -2) + (sig.endsWith("AA") ? "BB" : "AA");
-    expect(await verifySession([v, exp, nonce, flipped].join("."), SECRET, now)).toBe(false);
-    expect(await verifySession(["v2", exp, nonce, sig].join("."), SECRET, now)).toBe(false);
+    expect(await verifySession([v, id, flipped].join("."), SECRET)).toBe(false);
+    expect(await verifySession(["v1", id, sig].join("."), SECRET)).toBe(false);
+    // A well-formed v1 cookie from before this release is refused outright.
+    expect(await verifySession(`v1.${Math.floor(Date.now() / 1000) + 3600}.${"A".repeat(22)}.${sig}`, SECRET)).toBe(false);
   });
 
   it("rejects garbage without throwing", async () => {
-    for (const bad of ["", "x", "a.b.c.d", "v1.1.2", "v1.notanumber.n.s", "v1.9999999999.n.!!!", "v1." + "9".repeat(300), undefined, null]) {
-      expect(await verifySession(bad as string, SECRET, now)).toBe(false);
+    for (const bad of ["", "x", "a.b.c", "v2.1.2", "v2.n.s.x", `v2.${"A".repeat(43)}.!!!`, "v2." + "9".repeat(300), undefined, null]) {
+      expect(await verifySession(bad as string, SECRET)).toBe(false);
     }
   });
 
-  it("refuses a token whose lifetime exceeds what we issue", async () => {
-    const t = await signSession(SECRET, now, SESSION_TTL_SECONDS * 4);
-    expect(await verifySession(t.value, SECRET, now)).toBe(false);
-  });
-
-  it("requires a long SESSION_SECRET", async () => {
-    await expect(signSession("short", now)).rejects.toThrow(/SESSION_SECRET/);
+  it("requires a long SESSION_SECRET and a well-formed id", async () => {
+    await expect(signSessionId("short", newSessionId())).rejects.toThrow(/SESSION_SECRET/);
+    await expect(signSessionId(SECRET, "short")).rejects.toThrow(/session id/);
     expect(sessionSecretFromEnv({ SESSION_SECRET: "short" })).toBeNull();
     expect(sessionSecretFromEnv({})).toBeNull();
     expect(sessionSecretFromEnv({ SESSION_SECRET: SECRET })).toBe(SECRET);
   });
 
-  it("cookie is httpOnly, Secure, SameSite=Strict", () => {
+  it("cookie is __Host-: httpOnly, Secure, SameSite=Strict, Path=/", () => {
+    expect(SESSION_COOKIE).toBe("__Host-skq_session");
+    expect(LEGACY_SESSION_COOKIE).toBe("skq_session");
     const o = sessionCookieOptions(new Date());
     expect(o).toMatchObject({ httpOnly: true, secure: true, sameSite: "strict", path: "/" });
+    expect(o).not.toHaveProperty("domain");
   });
 });
 
@@ -104,8 +100,8 @@ describe("dashboard middleware protection", () => {
   });
 
   it("redirects with a forged or expired cookie and clears it", async () => {
-    const forged = await signSession("another-secret-that-is-long-enough-0000");
-    const res = await middleware(get("/dashboard", forged.value));
+    const forged = await signedOnly("another-secret-that-is-long-enough-0000");
+    const res = await middleware(get("/dashboard", forged));
     expect(res.status).toBe(303);
     expect(res.headers.get("set-cookie")).toMatch(new RegExp(`${SESSION_COOKIE}=;`));
   });
@@ -116,20 +112,20 @@ describe("dashboard middleware protection", () => {
   });
 
   it("lets a valid session through with no-store caching", async () => {
-    const t = await signSession(SECRET);
+    const t = { value: await signedOnly(SECRET) };
     const res = await middleware(get("/dashboard/commitments", t.value));
     expect(res.headers.get("x-middleware-next")).toBe("1");
     expect(res.headers.get("cache-control")).toBe("private, no-store");
   });
 
   it("refuses every session when SESSION_SECRET is unset", async () => {
-    const t = await signSession(SECRET);
+    const t = { value: await signedOnly(SECRET) };
     delete process.env.SESSION_SECRET;
     expect((await middleware(get("/dashboard", t.value))).status).toBe(303);
   });
 
   it("a session cookie does not authenticate device-only routes", async () => {
-    const t = await signSession(SECRET);
+    const t = { value: await signedOnly(SECRET) };
     const res = await middleware(get("/api/followups", t.value));
     expect(res.status).toBe(401);
   });
@@ -166,6 +162,7 @@ describe("owner login", () => {
   it("sets a verifiable session cookie for the right owner secret only", async () => {
     const { loginWithOwnerSecret, hasOwnerSession, logout } = await import("@/lib/dashboard/owner");
     const deps = makeDeps();
+    setDeps(deps);
     expect(await loginWithOwnerSecret(deps, "wrong-secret-wrong-secret", "1.2.3.4")).toMatchObject({ ok: false });
     expect(jar.has(SESSION_COOKIE)).toBe(false);
     expect(await loginWithOwnerSecret(deps, process.env.OWNER_SECRET!, "1.2.3.4")).toEqual({ ok: true });

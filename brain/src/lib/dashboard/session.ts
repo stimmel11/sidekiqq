@@ -1,16 +1,27 @@
 /**
- * Owner dashboard session: a stateless, HMAC-SHA256 signed cookie.
+ * Dashboard session cookie, v2 (docs/WEBAPP.md §4.1; accounts slice A3, v2 sessions).
  *
- * Format: `v1.<expiresAtEpochSeconds>.<nonce>.<signature>` (signature = base64url HMAC over the
- * first three parts, keyed by SESSION_SECRET). Uses Web Crypto only, so the same code runs in the
- * edge middleware and in Node server actions. Logout clears the cookie; rotating SESSION_SECRET
- * invalidates every outstanding session.
+ * Format: `v2.<sessionId>.<signature>` (signature = base64url HMAC-SHA256 over `v2.<sessionId>`,
+ * keyed by SESSION_SECRET). The id is 32 random bytes, base64url (43 characters). The signature
+ * is only a cheap pre-check that runs at the edge (middleware, `verifySession`): the session
+ * itself is the record `g:sess:<sha256(sessionId)>` that the Node routes check
+ * (`lib/platform/sessions.ts`), so a session can be revoked on its own and slides on use.
+ *
+ * The cookie is `__Host-skq_session` (renamed from `skq_session`). v1 cookies
+ * (`v1.<exp>.<nonce>.<sig>`) are refused, so the owner signs in once more after this ships.
+ * Uses Web Crypto only, so the same code runs in the edge middleware and in Node.
  */
 
-export const SESSION_COOKIE = "skq_session";
-export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+export const SESSION_COOKIE = "__Host-skq_session";
+/** The v1 cookie name; only ever deleted (sign-out and the dashboard guard clear it). */
+export const LEGACY_SESSION_COOKIE = "skq_session";
+/** A session ends after this long without use (sliding, docs/WEBAPP.md §4). */
+export const SESSION_IDLE_SECONDS = 30 * 24 * 60 * 60;
+/** And never lives longer than this from sign-in, however often it is used. */
+export const SESSION_MAX_SECONDS = 90 * 24 * 60 * 60;
 export const MIN_SESSION_SECRET_LENGTH = 32;
-const VERSION = "v1";
+const VERSION = "v2";
+const ID_RE = /^[A-Za-z0-9_-]{43}$/;
 
 export class SessionNotConfiguredError extends Error {
   constructor() {
@@ -49,53 +60,56 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
-export interface SessionToken {
-  value: string;
-  expiresAt: Date;
+/** A fresh random session id (32 bytes, base64url). */
+export function newSessionId(): string {
+  return b64url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-export async function signSession(secret: string, now: Date = new Date(), ttlSeconds = SESSION_TTL_SECONDS): Promise<SessionToken> {
+/** The signed cookie value for a session id. Creating the record is `issueSession`'s job. */
+export async function signSessionId(secret: string, id: string): Promise<string> {
   if (secret.length < MIN_SESSION_SECRET_LENGTH) throw new SessionNotConfiguredError();
-  const exp = Math.floor(now.getTime() / 1000) + ttlSeconds;
-  const nonce = b64url(crypto.getRandomValues(new Uint8Array(16)));
-  const payload = `${VERSION}.${exp}.${nonce}`;
+  if (!ID_RE.test(id)) throw new Error("invalid session id");
+  const payload = `${VERSION}.${id}`;
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(secret), enc.encode(payload)));
-  return { value: `${payload}.${b64url(sig)}`, expiresAt: new Date(exp * 1000) };
+  return `${payload}.${b64url(sig)}`;
 }
 
-/** A verified session's identity: its signed nonce (one per sign-in, so one per browser) and expiry. */
-export interface SessionInfo {
-  nonce: string;
-  expiresAt: Date;
-}
-
-/** The nonce and expiry of an untampered, unexpired token signed with `secret`, else null. Never throws. */
-export async function readSession(value: string | null | undefined, secret: string | null, now: Date = new Date()): Promise<SessionInfo | null> {
+/** The session id of an untampered v2 token signed with `secret`, else null. Never throws. Says nothing about the record. */
+export async function sessionIdFromToken(value: string | null | undefined, secret: string | null): Promise<string | null> {
   if (!value || !secret || value.length > 256) return null;
   const parts = value.split(".");
-  if (parts.length !== 4) return null;
-  const [version, expRaw, nonce, sigRaw] = parts as [string, string, string, string];
-  if (version !== VERSION || !/^\d{1,12}$/.test(expRaw) || !/^[A-Za-z0-9_-]{16,64}$/.test(nonce)) return null;
-  const exp = Number(expRaw);
-  if (exp * 1000 <= now.getTime()) return null;
-  // Reject tokens claiming a lifetime longer than we ever issue (defense against a leaked key misuse window).
-  if (exp * 1000 > now.getTime() + (SESSION_TTL_SECONDS + 60) * 1000) return null;
+  if (parts.length !== 3) return null;
+  const [version, id, sigRaw] = parts as [string, string, string];
+  if (version !== VERSION || !ID_RE.test(id)) return null;
   const sig = fromB64url(sigRaw);
   if (!sig || sig.length !== 32) return null;
   try {
-    const ok = await crypto.subtle.verify("HMAC", await hmacKey(secret), sig, enc.encode(`${version}.${expRaw}.${nonce}`));
-    return ok ? { nonce, expiresAt: new Date(exp * 1000) } : null;
+    const ok = await crypto.subtle.verify("HMAC", await hmacKey(secret), sig, enc.encode(`${version}.${id}`));
+    return ok ? id : null;
   } catch {
     return null;
   }
 }
 
-/** True only for an untampered, unexpired token signed with `secret`. Never throws. */
-export async function verifySession(value: string | null | undefined, secret: string | null, now: Date = new Date()): Promise<boolean> {
-  return (await readSession(value, secret, now)) !== null;
+/**
+ * Edge pre-check only: true for an untampered v2 token signed with `secret`. A revoked or expired
+ * session still passes; Node code must use `loadSession` (lib/platform/sessions.ts).
+ */
+export async function verifySession(value: string | null | undefined, secret: string | null): Promise<boolean> {
+  return (await sessionIdFromToken(value, secret)) !== null;
 }
 
-/** Cookie attributes for the session (httpOnly, Secure, SameSite=Strict, whole site). */
+/**
+ * A session the store accepted. `nonce` is the session id (one per sign-in, so one per browser);
+ * `expiresAt` is the latest moment it could still be accepted (the absolute cap), which is what
+ * per-browser state keyed by it must outlive.
+ */
+export interface SessionInfo {
+  nonce: string;
+  expiresAt: Date;
+}
+
+/** Cookie attributes for the session (`__Host-`: httpOnly, Secure, SameSite=Strict, Path=/, no Domain). */
 export function sessionCookieOptions(expiresAt: Date) {
   return {
     httpOnly: true,
