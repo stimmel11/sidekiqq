@@ -109,6 +109,14 @@ export interface SessionInfo {
   expiresAt: Date;
 }
 
+/**
+ * Attributes that clear the session cookie. Browsers ignore a `__Host-` Set-Cookie without
+ * `Secure` and `Path=/`, so a plain delete-by-name (which sends neither) would leave it in place.
+ */
+export function clearedSessionCookieOptions() {
+  return { ...sessionCookieOptions(new Date(0)), maxAge: 0 };
+}
+
 /** Cookie attributes for the session (`__Host-`: httpOnly, Secure, SameSite=Strict, Path=/, no Domain). */
 export function sessionCookieOptions(expiresAt: Date) {
   return {

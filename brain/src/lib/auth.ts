@@ -135,9 +135,11 @@ export async function authenticatePrincipal(
     const resolved = await resolveDevice(req, deps);
     return { via: "device", ...resolved };
   }
-  const session = await loadSession(deps.kv, cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(opts.env ?? process.env), deps.clock());
-  if (!session) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
+  const value = cookieValue(req, SESSION_COOKIE);
+  if (!value) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
   requireSameOrigin(req);
+  const session = await loadSession(deps.kv, value, sessionSecretFromEnv(opts.env ?? process.env), deps.clock());
+  if (!session) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
   // Dashboard sessions are owner-only until Google sign-in (A3).
   const owner = await ownerTenantDeps(deps);
   let device: DeviceRecord;

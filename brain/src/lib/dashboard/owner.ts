@@ -6,7 +6,7 @@ import { getDeps, type Deps } from "../deps";
 import { globalKey } from "../platform/keys";
 import { LOGIN_PATH } from "./guard";
 import { issueSession, loadSession, revokeSessionId, type LoadedSession } from "../platform/sessions";
-import { LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_SECONDS, sessionCookieOptions, sessionIdFromToken, sessionSecretFromEnv } from "./session";
+import { clearedSessionCookieOptions, LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_SECONDS, sessionCookieOptions, sessionIdFromToken, sessionSecretFromEnv } from "./session";
 import { endWebSession, sessionNotEnded } from "./web-device";
 
 /** Node-side session helpers for dashboard server components and server actions. */
@@ -51,6 +51,10 @@ export async function loginWithOwnerSecret(deps: Deps, candidate: string, ip: st
   } catch (err) {
     console.error("[dashboard] owner tenant record not created", err instanceof Error ? err.message : "unknown error");
   }
+  const jar = await cookies();
+  // Signing in again over a live session: end the old one (and its browser device) first. Best effort.
+  const previous = jar.get(SESSION_COOKIE)?.value;
+  if (previous) await endBrowserSession(deps, previous, secret);
   let issued: Awaited<ReturnType<typeof issueSession>>;
   try {
     issued = await issueSession(deps.kv, secret, { role: "owner", tenantId, now });
@@ -58,7 +62,6 @@ export async function loginWithOwnerSecret(deps: Deps, candidate: string, ip: st
     console.error("[dashboard] session not created", err instanceof Error ? err.message : "unknown error");
     return { ok: false, error: "Couldn't sign you in right now. Try again in a minute." };
   }
-  const jar = await cookies();
   jar.set(SESSION_COOKIE, issued.value, sessionCookieOptions(issued.session.expiresAt));
   if (jar.get(LEGACY_SESSION_COOKIE)) jar.delete(LEGACY_SESSION_COOKIE);
   return { ok: true };
@@ -82,27 +85,35 @@ export async function currentSession(): Promise<LoadedSession | null> {
 }
 
 /**
+ * Revoke the v2 session a cookie names and clean up its browser (`web` device, push
+ * subscription, ended marker). Each step runs even if the other fails; errors are logged.
+ */
+async function endBrowserSession(deps: Deps, value: string, secret: string | null): Promise<void> {
+  const id = await sessionIdFromToken(value, secret);
+  if (!id) return;
+  try {
+    await revokeSessionId(deps.kv, id);
+  } catch (err) {
+    console.error("[dashboard] session record not revoked", err instanceof Error ? err.message : "unknown error");
+  }
+  try {
+    // Even if the record had already gone; the markers then outlive any session.
+    const now = deps.clock();
+    await endWebSession(deps, { nonce: id, expiresAt: new Date(now.getTime() + SESSION_MAX_SECONDS * 1000) }, { now });
+  } catch (err) {
+    console.error("[dashboard] web session not ended", err instanceof Error ? err.message : "unknown error");
+  }
+}
+
+/**
  * Sign this browser out: revoke its v2 session record, revoke its `web` device (and push
- * subscription) and mark the session ended, then clear the cookie (and any v1 cookie). The
- * cookie is cleared even if the data store fails.
+ * subscription) and mark the session ended, then clear the cookie (with the `__Host-` attributes,
+ * or the browser ignores it) and any v1 cookie. The cookie is cleared even if the data store fails.
  */
 export async function logout(deps?: Deps): Promise<void> {
   const jar = await cookies();
   const value = jar.get(SESSION_COOKIE)?.value;
-  if (value && deps) {
-    const secret = sessionSecretFromEnv();
-    try {
-      const id = await sessionIdFromToken(value, secret);
-      if (id) {
-        await revokeSessionId(deps.kv, id);
-        // Clean up this browser even if the record had already gone; the markers then outlive any session.
-        const until = new Date(deps.clock().getTime() + SESSION_MAX_SECONDS * 1000);
-        await endWebSession(deps, { nonce: id, expiresAt: until });
-      }
-    } catch (err) {
-      console.error("[dashboard] web session not ended", err instanceof Error ? err.message : "unknown error");
-    }
-  }
-  jar.delete(SESSION_COOKIE);
+  if (value && deps) await endBrowserSession(deps, value, sessionSecretFromEnv());
+  jar.set(SESSION_COOKIE, "", clearedSessionCookieOptions());
   if (jar.get(LEGACY_SESSION_COOKIE)) jar.delete(LEGACY_SESSION_COOKIE);
 }

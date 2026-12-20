@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { nextWithShellHeaders } from "../pwa/shell";
-import { LEGACY_SESSION_COOKIE, SESSION_COOKIE, sessionSecretFromEnv, verifySession } from "./session";
+import { clearedSessionCookieOptions, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sessionSecretFromEnv, verifySession } from "./session";
 
 /**
  * Edge-safe guard for the owner dashboard, called from src/middleware.ts.
@@ -42,7 +42,7 @@ export async function dashboardGuard(req: NextRequest, env: Record<string, strin
   url.searchParams.set("next", `${req.nextUrl.pathname}${req.nextUrl.search}`);
   const res = NextResponse.redirect(url, 303);
   res.headers.set("Cache-Control", "no-store");
-  if (req.cookies.has(SESSION_COOKIE)) res.cookies.delete(SESSION_COOKIE);
+  if (req.cookies.has(SESSION_COOKIE)) res.cookies.set(SESSION_COOKIE, "", clearedSessionCookieOptions());
   if (req.cookies.has(LEGACY_SESSION_COOKIE)) res.cookies.delete(LEGACY_SESSION_COOKIE);
   return res;
 }

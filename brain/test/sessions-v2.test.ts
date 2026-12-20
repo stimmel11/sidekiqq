@@ -144,6 +144,26 @@ describe("session store", () => {
     const now = deps.clock();
     const { value } = await issueSession(deps.kv, SECRET, { now: new Date(now.getTime() + 2000) });
     expect(await loadSession(deps.kv, value, SECRET, now)).not.toBeNull();
+    const ahead = await issueSession(deps.kv, SECRET, { now: new Date(now.getTime() + 6 * 60 * 1000) });
+    expect(await loadSession(deps.kv, ahead.value, SECRET, now)).toBeNull();
+  });
+
+  it("a slide re-sets the record's TTL; a failed slide still accepts the session", async () => {
+    const deps = setup();
+    const start = deps.clock();
+    const { value } = await issueSession(deps.kv, SECRET, { now: start });
+    const set = vi.spyOn(deps.kv, "set");
+    deps.setNow(new Date(start.getTime() + 20 * DAY));
+    await loadSession(deps.kv, value, SECRET, deps.clock());
+    const ex = (set.mock.calls[0]![2] as { exSeconds: number }).exSeconds;
+    expect(ex).toBeGreaterThanOrEqual(SESSION_IDLE_SECONDS);
+    expect(ex).toBeLessThanOrEqual(SESSION_IDLE_SECONDS + 120);
+    // Past the original 30 days the record is still in the store (its TTL moved).
+    deps.setNow(new Date(start.getTime() + 35 * DAY));
+    expect(await deps.kv.get(recordKey(value))).not.toBeNull();
+    set.mockRejectedValueOnce(new Error("redis down"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await loadSession(deps.kv, value, SECRET, deps.clock())).not.toBeNull();
   });
 });
 
@@ -177,8 +197,9 @@ describe("owner sign-in and sign-out with v2 sessions", () => {
 
   it("a v1 cookie no longer signs anyone in", async () => {
     const { hasOwnerSession } = await import("@/lib/dashboard/owner");
-    setup();
-    jar.set(SESSION_COOKIE, { value: `v1.${Math.floor(Date.now() / 1000) + 3600}.${"A".repeat(22)}.${"B".repeat(43)}` });
+    const d = setup();
+    const deps0 = () => d;
+    jar.set(SESSION_COOKIE, { value: `v1.${Math.floor(deps0().clock().getTime() / 1000) + 3600}.${"A".repeat(22)}.${"B".repeat(43)}` });
     expect(await hasOwnerSession()).toBe(false);
     await expect(requireOwnerOrSession(req("GET", "/api/connections", { headers: { cookie: `${SESSION_COOKIE}=${jar.get(SESSION_COOKIE)!.value}` } }))).rejects.toMatchObject({ status: 401 });
   });
@@ -194,7 +215,11 @@ describe("owner sign-in and sign-out with v2 sessions", () => {
     expect(await requireOwnerOrSession(req("GET", "/api/connections", { headers: { cookie } }))).toBe("session");
     jar.set(LEGACY_SESSION_COOKIE, { value: "v1.1.a.b" });
     await logout(deps);
-    expect(jar.has(SESSION_COOKIE)).toBe(false);
+    // Cleared with the __Host- attributes; a bare delete-by-name would be ignored by the browser.
+    const cleared = jar.get(SESSION_COOKIE)!;
+    expect(cleared.value).toBe("");
+    expect(cleared.options).toMatchObject({ secure: true, path: "/", httpOnly: true, sameSite: "strict", maxAge: 0 });
+    expect((cleared.options as { expires: Date }).expires.getTime()).toBe(0);
     expect(jar.has(LEGACY_SESSION_COOKIE)).toBe(false);
     expect(await deps.kv.get(recordKey(value))).toBeNull();
     expect((await deps.repos.devices.get(device.id))?.revoked).toBe(true);
@@ -213,6 +238,33 @@ describe("owner sign-in and sign-out with v2 sessions", () => {
     await deps.kv.del(recordKey(value));
     await logout(deps);
     expect((await deps.repos.devices.get(device.id))?.revoked).toBe(true);
+  });
+});
+
+describe("signing in again and clocks", () => {
+  it("signing in over a live session revokes the old record and its browser device", async () => {
+    const { loginWithOwnerSecret } = await import("@/lib/dashboard/owner");
+    const deps = setup();
+    await loginWithOwnerSecret(deps, process.env.OWNER_SECRET!, "1.2.3.4");
+    const old = jar.get(SESSION_COOKIE)!.value;
+    const { device } = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: `${SESSION_COOKIE}=${old}` } }), deps);
+    await loginWithOwnerSecret(deps, process.env.OWNER_SECRET!, "1.2.3.4");
+    expect(jar.get(SESSION_COOKIE)!.value).not.toBe(old);
+    expect(await loadSession(deps.kv, old, SECRET, deps.clock())).toBeNull();
+    expect((await deps.repos.devices.get(device.id))?.revoked).toBe(true);
+  });
+
+  it("browser devices follow the deps clock, not the wall clock (no early sweep)", async () => {
+    for (const now of [new Date("2030-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z")]) {
+      const deps = makeDeps({ now });
+      setDeps(deps);
+      const a = await issueSession(deps.kv, SECRET, { now });
+      const b = await issueSession(deps.kv, SECRET, { now });
+      const pa = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: `${SESSION_COOKIE}=${a.value}` } }), deps);
+      const pb = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: `${SESSION_COOKIE}=${b.value}` } }), deps);
+      expect(pa.device.id).not.toBe(pb.device.id);
+      expect((await deps.repos.devices.get(pa.device.id))?.revoked, now.toISOString()).toBe(false);
+    }
   });
 });
 

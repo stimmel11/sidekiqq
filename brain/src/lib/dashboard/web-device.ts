@@ -202,7 +202,7 @@ export async function sessionWebDevice(
   opts: { key?: Buffer; now?: Date } = {},
 ): Promise<DeviceRecord> {
   const key = opts.key ?? encryptionKeyFromEnv();
-  const now = opts.now ?? new Date();
+  const now = opts.now ?? deps.clock();
   const h = nonceHash(session.nonce);
   if (await deps.kv.get(endedKey(deps, h))) throw new SessionEndedError();
   const existing = await readMapped(deps, h, key);
@@ -256,7 +256,7 @@ export async function findSessionWebDeviceId(deps: Deps, session: SessionInfo, k
  * `web` device and clear its push subscription. Safe to call when no device was minted.
  */
 export async function endWebSession(deps: Deps, session: SessionInfo, opts: { key?: Buffer; now?: Date } = {}): Promise<void> {
-  const now = opts.now ?? new Date();
+  const now = opts.now ?? deps.clock();
   const h = nonceHash(session.nonce);
   await deps.kv.set(endedKey(deps, h), "1", { exSeconds: ttlSeconds(session, now) });
   let key: Buffer | null = opts.key ?? null;

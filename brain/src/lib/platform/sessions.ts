@@ -70,9 +70,9 @@ function secondsUntil(t: number, now: Date): number {
 export async function issueSession(
   kv: KV,
   secret: string,
-  opts: { role?: "owner"; tenantId?: string | null; now?: Date } = {},
+  opts: { role?: "owner"; tenantId?: string | null; now: Date },
 ): Promise<{ value: string; session: LoadedSession }> {
-  const now = opts.now ?? new Date();
+  const now = opts.now;
   const id = newSessionId();
   const value = await signSessionId(secret, id);
   const absolute = new Date(now.getTime() + SESSION_MAX_SECONDS * 1000);
@@ -99,7 +99,7 @@ function toLoaded(id: string, r: SessionRecord): LoadedSession {
  * it is within both expiries and it was not revoked. Slides the idle expiry on use (best effort).
  * Never throws: an unreadable store refuses the session.
  */
-export async function loadSession(kv: KV, value: string | null | undefined, secret: string | null, now: Date = new Date()): Promise<LoadedSession | null> {
+export async function loadSession(kv: KV, value: string | null | undefined, secret: string | null, now: Date): Promise<LoadedSession | null> {
   const id = await sessionIdFromToken(value, secret);
   if (!id) return null;
   let record: SessionRecord;
@@ -119,7 +119,7 @@ export async function loadSession(kv: KV, value: string | null | undefined, secr
   const created = Date.parse(record.createdAt);
   if (t >= idle || t >= absolute) return null;
   // Never accept a record claiming more than we ever issue (CLOCK_SKEW_MS: another instance's clock may run ahead).
-  if (absolute - created > SESSION_MAX_SECONDS * 1000 || idle > absolute || idle - t > SESSION_IDLE_SECONDS * 1000 + CLOCK_SKEW_MS) return null;
+  if (absolute - created > SESSION_MAX_SECONDS * 1000 || idle > absolute || created - t > CLOCK_SKEW_MS || idle - t > SESSION_IDLE_SECONDS * 1000 + CLOCK_SKEW_MS) return null;
   if (idle - t < (SESSION_IDLE_SECONDS - SLIDE_EVERY_SECONDS) * 1000) {
     const nextIdle = Math.min(t + SESSION_IDLE_SECONDS * 1000, absolute);
     if (nextIdle > idle) {

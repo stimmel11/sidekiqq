@@ -104,6 +104,9 @@ describe("dashboard middleware protection", () => {
     const res = await middleware(get("/dashboard", forged));
     expect(res.status).toBe(303);
     expect(res.headers.get("set-cookie")).toMatch(new RegExp(`${SESSION_COOKIE}=;`));
+    // __Host- cookies are only cleared by a Set-Cookie that is Secure with Path=/.
+    expect(res.headers.get("set-cookie")).toMatch(/Secure/i);
+    expect(res.headers.get("set-cookie")).toMatch(/Path=\//);
   });
 
   it("returns 401 (not a redirect) for unauthenticated server-action POSTs", async () => {
