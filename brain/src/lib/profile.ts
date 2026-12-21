@@ -200,7 +200,7 @@ export class ProfileStore {
 
   /**
    * Sets the given fields (others keep their stored value). Throws ProfileInputError for a bad value,
-   * before anything is written. Not a routed write yet: sign-up and the Account screen call it later.
+   * before anything is written. The dashboard Account screen calls it (lib/dashboard/account.ts); sign-up will too.
    */
   async set(patch: { name?: unknown; timezone?: unknown }): Promise<TenantProfile> {
     const next: Partial<TenantProfile> = {};

@@ -1,0 +1,74 @@
+import { normalizeProfileName, normalizeTimeZone, ProfileInputError, type ProfileStore, type TenantProfile } from "../profile";
+
+/**
+ * Account screen (docs/WEBAPP.md §3.1, accounts A3 per-tenant profile): the account holder edits
+ * their own name and time zone. Owner session only for now (the dashboard is owner-only until
+ * Google sign-in); the same helpers serve a customer's session once that lands.
+ */
+
+/** Fixed texts for the Account screen's outcome codes (never echoes the query). */
+const DONE: Record<string, string> = {
+  saved: "Profile saved. SideKiqq uses it from your next request.",
+  unchanged: "Nothing changed.",
+};
+const ERRORS: Record<string, string> = {
+  name: "Use 1–60 letters, spaces or . , ' ’ - for your name.",
+  timezone: "Pick a time zone from the list.",
+  save: "Couldn't save your profile. Reload and try again.",
+};
+
+export function accountNotice(q: { done?: string; error?: string }): { tone: "success" | "danger"; text: string } | null {
+  if (q.error && Object.prototype.hasOwnProperty.call(ERRORS, q.error)) return { tone: "danger", text: ERRORS[q.error]! };
+  if (q.done && Object.prototype.hasOwnProperty.call(DONE, q.done)) return { tone: "success", text: DONE[q.done]! };
+  return null;
+}
+
+/**
+ * The IANA zones the runtime knows, for the picker, plus `UTC` (V8's list leaves it out) and the
+ * current value if the list doesn't hold its spelling, so the select always shows what's saved.
+ */
+export function timeZoneOptions(current?: string | null): string[] {
+  let zones: string[] = [];
+  try {
+    zones = Intl.supportedValuesOf("timeZone");
+  } catch {
+    zones = [];
+  }
+  const set = new Set(zones);
+  set.add("UTC");
+  if (current) set.add(current);
+  return [...set].sort((a, b) => (a === "UTC" ? -1 : b === "UTC" ? 1 : a.localeCompare(b)));
+}
+
+export type ProfileSaveOutcome = "saved" | "unchanged" | "name" | "timezone" | "save";
+
+/**
+ * Validates the form and writes only the fields that differ from what the tenant sees now, so
+ * submitting the form unchanged doesn't pin the owner's env defaults (`OWNER_NAME`/`OWNER_TIMEZONE`)
+ * into storage. Both fields are checked before anything is written. Never throws.
+ */
+export async function saveProfileForm(profile: ProfileStore, fields: { name: unknown; timezone: unknown }): Promise<ProfileSaveOutcome> {
+  const name = normalizeProfileName(fields.name);
+  if (!name) return "name";
+  const timezone = normalizeTimeZone(fields.timezone);
+  if (!timezone) return "timezone";
+  let current: TenantProfile;
+  try {
+    current = await profile.get();
+  } catch (err) {
+    console.error("[account] profile unreadable", (err as Error)?.message);
+    return "save";
+  }
+  const patch: { name?: string; timezone?: string } = {};
+  if (name !== current.name) patch.name = name;
+  if (timezone !== current.timezone) patch.timezone = timezone;
+  if (!("name" in patch) && !("timezone" in patch)) return "unchanged";
+  try {
+    await profile.set(patch);
+    return "saved";
+  } catch (err) {
+    if (err instanceof ProfileInputError) return err.field;
+    console.error("[account] profile save failed", (err as Error)?.message);
+    return "save";
+  }
+}
