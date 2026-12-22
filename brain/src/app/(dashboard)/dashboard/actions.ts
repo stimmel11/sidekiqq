@@ -7,6 +7,7 @@ import { logout, requireOwnerSession } from "@/lib/dashboard/owner";
 import { disconnect, setCapability, startConnect } from "@/lib/connectors/manage";
 import { HttpError } from "@/lib/http";
 import { ownerTenantDeps } from "@/lib/tenancy";
+import { saveProfileForm } from "@/lib/dashboard/account";
 import type { ConfirmState } from "@/components/ui/ConfirmDialog";
 
 /**
@@ -42,6 +43,29 @@ export async function setAlertsHideContentAction(form: FormData): Promise<void> 
   }
   revalidatePath(DEVICES);
   redirect(to);
+}
+
+// ------------------------------------------------------------------------- account
+
+const ACCOUNT = "/dashboard/account";
+
+/**
+ * Account screen: saves the signed-in tenant's name and time zone (lib/dashboard/account.ts).
+ * Only an outcome code goes in the redirect.
+ */
+export async function saveProfileAction(form: FormData): Promise<void> {
+  await requireOwnerSession();
+  const fields = { name: str(form, "name"), timezone: str(form, "timezone") };
+  // The owner tenant's deps, the same profile the ask route and the scan read (the prefix can move off legacy, §3.2).
+  const outcome = await ownerTenantDeps(getDeps()).then(
+    (deps) => saveProfileForm(deps.profile, fields),
+    (err) => {
+      console.error("[account] owner tenant unreadable", (err as Error)?.message);
+      return "save" as const;
+    },
+  );
+  revalidatePath(ACCOUNT);
+  redirect(outcome === "saved" || outcome === "unchanged" ? `${ACCOUNT}?done=${outcome}` : `${ACCOUNT}?error=${outcome}`);
 }
 
 // ------------------------------------------------------------------------- connections

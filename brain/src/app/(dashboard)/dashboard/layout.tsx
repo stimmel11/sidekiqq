@@ -23,6 +23,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     { href: "/dashboard/commitments", label: "Commitments", icon: "commitments", count: counts.overdue, countLabel: "overdue", urgent: true },
     { href: "/dashboard/devices", label: "Devices", icon: "devices", tabBar: false },
     { href: "/dashboard/connections", label: "Connections", icon: "connections", tabBar: false },
+    { href: "/dashboard/account", label: "Account", icon: "account", tabBar: false },
   ];
   const signOut = (
     <form action={logoutAction}>
