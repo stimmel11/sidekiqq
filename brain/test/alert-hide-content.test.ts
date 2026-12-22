@@ -2,7 +2,8 @@ import vm from "node:vm";
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setDeps } from "@/lib/deps";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { signSession } from "./session-helpers";
 import { alertPrivacyNotice } from "@/lib/dashboard/alert-privacy";
 import { deliverAlert } from "@/lib/push/alerts";
 import { AlertSettingsStore, shouldHideAlertContent } from "@/lib/push/alert-settings";
@@ -219,9 +220,9 @@ describe("setAlertsHideContentAction (Devices screen)", () => {
 
   it("turns hiding on and off; refuses other values; a save failure is reported", async () => {
     const { setAlertsHideContentAction } = await import("@/app/(dashboard)/dashboard/actions");
-    jar.set(SESSION_COOKIE, (await signSession(SECRET)).value);
     const deps = makeDeps();
     setDeps(deps);
+    jar.set(SESSION_COOKIE, (await signSession(deps, SECRET)).value);
     expect(await redirectOf(setAlertsHideContentAction(form({ on: "1" })))).toBe("/dashboard/devices?done=alerts_hidden");
     expect(await deps.alertSettings.get()).toEqual({ hideContent: true });
     expect(await redirectOf(setAlertsHideContentAction(form({ on: "true" })))).toBe("/dashboard/devices?error=alerts_save");

@@ -109,7 +109,8 @@ other than the owner signs in.
 | `g:ident:gmail:<sha256(sub)>` | `tenantId` | One connected Google mailbox per tenant (§3.4) |
 | `g:ident:microsoft:<sha256(id)>` | `tenantId` | One connected Microsoft (Outlook) mailbox per tenant (Graph `/me` `id`, §3.4) |
 | `g:devtok:<sha256(token)>` | `{ tenantId, deviceId }` | Device-token lookup (replaces the per-prefix `devtok`) |
-| `g:sess:<sha256(sessionId)>` | `{ tenantId, deviceId, createdAt, lastSeenAt }` | Web sessions (§4.1) |
+| `g:sess:<sha256(sessionId)>` | `{ v, role, tenantId, createdAt, idleExpiresAt, absoluteExpiresAt }`, TTL = idle expiry | Web sessions (§4.1); the browser's `web` device is found through the per-tenant session-device map |
+| `g:sess:revoked:<sha256(sessionId)>` | `"1"`, TTL > 90 days | A revoked session stays refused even if a racing slide rewrites its record (§4.1) |
 | `g:pair:<sha256(code)>` | `{ tenantId, label }`, TTL | Pairing code → tenant |
 | `g:invite:<sha256(code)>` | `{ createdAt, expiresAt, note }`, TTL, single use | Invite-only sign-up (§3.3) |
 | `g:oauth:<sha256(state)>` / `g:ticket:<sha256(ticket)>` | `{ tenantId, connectorId }`, TTL, single use | Unauthenticated OAuth legs (§3.4) |
@@ -264,15 +265,15 @@ It is idempotent and resumable; a cron step finishes any tenant stuck in `deleti
 |---|---|---|
 | Who | A browser (installed PWA or tab) | Phone, watch, glasses, medallion via phone, Reachy, iPhone |
 | How issued | Google sign-in (owner secret until accounts) | One-time pairing code from the web app's Devices screen |
-| Carried as | `__Host-skq_session` cookie (renamed from today's `skq_session`): HttpOnly, Secure, SameSite=Strict, Path=/ | `Authorization: Bearer` |
-| Lifetime | 30 days, sliding on use (today: 7 days fixed) | Until revoked |
+| Carried as | `__Host-skq_session` cookie (renamed from `skq_session` in A3): HttpOnly, Secure, SameSite=Strict, Path=/ | `Authorization: Bearer` |
+| Lifetime | 30 days, sliding on use, never more than 90 days from sign-in (A3; was 7 days fixed) | Until revoked |
 | Revocation | Delete `g:sess` record and that browser's `web` device (with its push subscription; the client also calls `pushSubscription.unsubscribe()`); "Sign out everywhere" and session expiry do the same for each | `POST /api/devices/:id/revoke` (owner secret; for a `web` device it ends that browser's session too) |
 | CSRF | `Origin` / `Sec-Fetch-Site` must be same-origin on every non-GET; on session-authenticated device routes it fails closed (both headers missing = refused; today `requireOwnerOrSession` lets that through) | Not cookie-based |
 
 ### 4.1 Session format
 
-Today's cookie is stateless (`v1.<exp>.<nonce>.<sig>`) and can't be revoked one at a time. `v2`
-is `v2.<sessionId>.<sig>` with the record in `g:sess:<sha256(sessionId)>`. Signing (HMAC with
+The v1 cookie was stateless (`v1.<exp>.<nonce>.<sig>`) and couldn't be revoked one at a time. `v2`
+(shipped in A3, see the status note in §10) is `v2.<sessionId>.<sig>` with the record in `g:sess:<sha256(sessionId)>`. Signing (HMAC with
 `SESSION_SECRET`) stays as a cheap edge pre-check; the Node route checks the record. This closes
 "Dashboard: server-side session revocation". The rename and format change touch `middleware.ts`
 (including its connections-cookie bypass), `lib/dashboard/guard.ts` and `lib/dashboard/owner.ts`.
@@ -796,9 +797,33 @@ Multi-tenant accounts (before any second customer):
   note, PR link, hash or source (no customer route until sessions). The owner's legacy
   `<root>:connector_requests` rows are copied in once (ids kept, `g:connreq:imported` marker,
   60 s `import-lock`); the old hash stays for rollback and is no longer written.
-  Still to come in A3: Google sign-in,
-  v2 sessions, per-tenant profile (setting it at sign-up and the remaining env time-zone readers),
-  session-auth pair-code.
+  **A3 v2 sessions done 2026-12-20 (`crew/v2-sessions`):** the cookie is `__Host-skq_session`
+  = `v2.<sessionId>.<sig>` (`lib/dashboard/session.ts`; id = 32 random bytes; HMAC over `v2.<id>`
+  with `SESSION_SECRET`, checked at the edge only). The session is the record
+  `g:sess:<sha256(id)>` → `{ v: 2, role: "owner", tenantId, createdAt, idleExpiresAt,
+  absoluteExpiresAt }` (`lib/platform/sessions.ts`), TTL = idle expiry. Idle expiry is 30 days and
+  slides on use at most once a day (one write); nothing lives past 90 days from sign-in (the cookie's
+  own `Expires` is that cap). Revoking writes `g:sess:revoked:<hash>` first, then deletes the record,
+  so a slide that raced the revoke and wrote the record back is still refused. Any store error, a
+  malformed record, or one claiming more than is ever issued or created in the future (5 min
+  clock-skew allowance) refuses the session. `withPrincipal` runs the same-origin check before it
+  loads (and slides) the record. `currentSession`/`hasOwnerSession` (pages, server actions), `requireOwnerOrSession`
+  (owner routes) and `authenticatePrincipal` (`withPrincipal`) load the record; the edge guard still
+  checks only the signature, so a revoked cookie reaches a page and is redirected there. Owner
+  sign-in writes the record with the owner tenant's id (null if `ensureOwnerTenant` failed) and sets
+  no cookie if the write fails; sign-out revokes it (and still cleans up the browser's `web` device
+  when the record was already gone; each step runs even if the other fails) and clears the cookie
+  with the `__Host-` attributes (`Secure`, `Path=/`; a bare delete-by-name is ignored by browsers), and
+  the old `skq_session` cookie too. Signing in again over a live session revokes the old one first. Revoking a `web`
+  device revokes its session record (the per-tenant `web-sessions` index entry now carries
+  `s: sha256(sessionId)`; older entries fall back to the ended marker). The per-browser `web` device
+  map is still keyed by the session id (`SessionInfo.nonce`) and lives as long as the 90-day cap.
+  v1 cookies are refused: the owner signs in once more after deploy. No API changes. Not yet:
+  "Sign out everywhere" (needs a per-tenant session index), sweeping a `web` device as soon as its
+  session idles out (today: at the 90-day cap, or on sign-out/revoke).
+  Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value and
+  readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
+  `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`), session-auth pair-code.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.

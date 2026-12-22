@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setDeps } from "@/lib/deps";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { signSession } from "./session-helpers";
 import { accountNotice, saveProfileForm, timeZoneOptions } from "@/lib/dashboard/account";
 import { ProfileStore } from "@/lib/profile";
 import type { KV } from "@/lib/kv";
@@ -156,9 +157,9 @@ describe("saveProfileAction (Account screen)", () => {
 
   it("saves, reports unchanged, and redirects with a fixed code on bad input", async () => {
     const { saveProfileAction } = await import("@/app/(dashboard)/dashboard/actions");
-    jar.set(SESSION_COOKIE, (await signSession(SECRET)).value);
     const deps = makeDeps();
     setDeps(deps);
+    jar.set(SESSION_COOKIE, (await signSession(deps, SECRET)).value);
     expect(await redirectOf(saveProfileAction(form({ name: "Chris Stimmel", timezone: "America/Chicago" })))).toBe("/dashboard/account?done=saved");
     expect(await deps.profile.get()).toEqual({ name: "Chris Stimmel", timezone: "America/Chicago" });
     expect(await redirectOf(saveProfileAction(form({ name: "Chris Stimmel", timezone: "America/Chicago" })))).toBe("/dashboard/account?done=unchanged");
@@ -175,9 +176,9 @@ describe("saveProfileAction (Account screen)", () => {
 describe("Account page", () => {
   it("shows the form prefilled with the tenant's profile", async () => {
     const { default: AccountPage } = await import("@/app/(dashboard)/dashboard/account/page");
-    jar.set(SESSION_COOKIE, (await signSession(SECRET)).value);
     const deps = makeDeps();
     setDeps(deps);
+    jar.set(SESSION_COOKIE, (await signSession(deps, SECRET)).value);
     await deps.profile.set({ timezone: "Asia/Tokyo" });
     const html = renderToStaticMarkup(await AccountPage({ searchParams: Promise.resolve({ done: "saved" }) }));
     expect(html).toContain('value="Stimmel"');
@@ -187,9 +188,9 @@ describe("Account page", () => {
 
   it("shows an error instead of a form of defaults when the store can't be read", async () => {
     const { default: AccountPage } = await import("@/app/(dashboard)/dashboard/account/page");
-    jar.set(SESSION_COOKIE, (await signSession(SECRET)).value);
     const deps = makeDeps();
     setDeps(deps);
+    jar.set(SESSION_COOKIE, (await signSession(deps, SECRET)).value);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(deps.profile, "get").mockRejectedValue(new Error("redis down"));
     const html = renderToStaticMarkup(await AccountPage({ searchParams: Promise.resolve({}) }));

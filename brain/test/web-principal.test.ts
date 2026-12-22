@@ -5,7 +5,9 @@ import { setDeps } from "@/lib/deps";
 import { authenticatePrincipal, requireSameOrigin } from "@/lib/auth";
 import { draftFingerprint } from "@/lib/confirmation";
 import { invokeCapability } from "@/lib/connectors/invoke";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { sessionCookie, signedOnly, signSession } from "./session-helpers";
+
 import { DASHBOARD_DEVICE_NAME } from "@/lib/dashboard/web-device";
 import { middleware } from "@/middleware";
 import { GET as listDrafts } from "@/app/api/drafts/route";
@@ -29,7 +31,7 @@ afterEach(() => {
 });
 
 async function cookie(secret = SESSION_SECRET): Promise<string> {
-  return `${SESSION_COOKIE}=${(await signSession(secret)).value}`;
+  return sessionCookie(secret);
 }
 
 async function setup(): Promise<{ deps: TestDeps; id: string; providerDraftId: string }> {
@@ -121,7 +123,7 @@ describe("approve with a dashboard session principal", () => {
     const { deps, id } = await setup();
     const confirmation = await fingerprintOf(deps, id);
     const forged = await cookie("another-secret-that-is-long-enough-0000");
-    const expired = `${SESSION_COOKIE}=${(await signSession(SESSION_SECRET, new Date(Date.now() - 8 * 24 * 3600 * 1000))).value}`;
+    const expired = await sessionCookie(SESSION_SECRET, new Date(deps.clock().getTime() - 31 * 24 * 3600 * 1000));
     for (const headers of [SAME, { cookie: forged, ...SAME }, { cookie: expired, ...SAME }, { authorization: "Bearer test-owner-secret-0123456789", ...SAME }, { "x-owner-secret": "test-owner-secret-0123456789", ...SAME }]) {
       const res = await approve(req("POST", "/x", { headers, body: { confirmation } }), params({ id }));
       expect(res.status, JSON.stringify(headers)).toBe(401);
@@ -249,6 +251,7 @@ describe("device tokens on withPrincipal routes", () => {
 describe("session principal: the owner's web device", () => {
   it("is that browser's own web device (one device per session, not one per request)", async () => {
     const deps = makeDeps();
+    setDeps(deps);
     const c = await cookie();
     const a = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: c } }), deps, { key: KEY });
     const b = await authenticatePrincipal(req("POST", "/api/drafts/x/discard", { headers: { cookie: c, ...SAME } }), deps, { key: KEY });
@@ -275,7 +278,7 @@ describe("session principal: the owner's web device", () => {
 
 describe("middleware: the session cookie reaches only withPrincipal and connections routes", () => {
   it("lets the cookie through to the drafts routes (other withPrincipal routes: web-principal-routes.test.ts)", async () => {
-    const value = (await signSession(SESSION_SECRET)).value;
+    const value = await signedOnly(SESSION_SECRET);
     const mk = (path: string, withCookie: boolean, method = "POST") => {
       const headers = new Headers();
       if (withCookie) headers.set("cookie", `${SESSION_COOKIE}=${value}`);

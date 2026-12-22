@@ -7,7 +7,9 @@ import { setDeps } from "@/lib/deps";
 import { resolveTarget } from "@/lib/commands";
 import { checkNumber, checkOpenUrl, handoffLink } from "@/lib/commands/links";
 import { handoffCapability } from "@/lib/connectors/handoff";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { getDeps } from "@/lib/deps";
+import { signedOnly, signSession } from "./session-helpers";
 import { sessionWebDevice } from "@/lib/dashboard/web-device";
 import { ackHandoff, fetchHandoffs, mergeHandoffs } from "@/lib/handoffs/browser-api";
 import type { DeviceRecord } from "@/lib/models";
@@ -36,19 +38,27 @@ afterEach(() => {
 });
 
 // One browser per test: every request reuses this session, so it maps to one `web` device.
-let SESSION: { value: string; expiresAt: Date; nonce: string };
-beforeEach(async () => {
-  const t = await signSession(SESSION_SECRET);
-  SESSION = { ...t, nonce: t.value.split(".")[2]! };
+// Issued lazily into the test's deps (setDeps runs inside each test).
+let SESSION: { value: string; expiresAt: Date; nonce: string } | null = null;
+beforeEach(() => {
+  SESSION = null;
 });
 
+async function session(): Promise<{ value: string; expiresAt: Date; nonce: string }> {
+  if (!SESSION) {
+    const t = await signSession(getDeps(), SESSION_SECRET);
+    SESSION = { value: t.value, expiresAt: t.session.expiresAt, nonce: t.session.nonce };
+  }
+  return SESSION;
+}
+
 async function cookie(): Promise<string> {
-  return `${SESSION_COOKIE}=${SESSION.value}`;
+  return `${SESSION_COOKIE}=${(await session()).value}`;
 }
 
 /** This test browser's `web` device (what the session cookie above acts as). */
 async function webDevice(deps: TestDeps): Promise<DeviceRecord> {
-  return sessionWebDevice(deps, SESSION, "Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile Safari/537.36", { key: KEY });
+  return sessionWebDevice(deps, await session(), "Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile Safari/537.36", { key: KEY });
 }
 
 describe("handoffLink (browser re-check, WEBAPP.md §7)", () => {
@@ -193,7 +203,7 @@ describe("GET /api/commands and ack as the dashboard session", () => {
   });
 
   it("middleware lets the cookie reach GET /api/commands and the ack, nothing near them", async () => {
-    const value = (await signSession(SESSION_SECRET)).value;
+    const value = await signedOnly(SESSION_SECRET);
     const mk = (path: string, method = "POST", withCookie = true) => {
       const headers = new Headers();
       if (withCookie) headers.set("cookie", `${SESSION_COOKIE}=${value}`);

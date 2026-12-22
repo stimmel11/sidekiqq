@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setDeps } from "@/lib/deps";
 import { authenticatePrincipal, resolveDevice } from "@/lib/auth";
 import { sha256 } from "@/lib/crypto";
-import { readSession, SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { loadSession } from "@/lib/platform/sessions";
+import { signSession } from "./session-helpers";
 import { DeviceTokenIndex } from "@/lib/platform/device-tokens";
 import { globalKey } from "@/lib/platform/keys";
 import { customerTenantDeps, ownerTenantDeps, resolveDeviceToken } from "@/lib/tenancy";
@@ -165,8 +167,8 @@ describe("owner devices", () => {
 
   it("the dashboard session resolves to the owner tenant, and its browser device gets a global entry", async () => {
     const deps = makeDeps();
-    const t = await signSession(SESSION_SECRET);
-    expect(await readSession(t.value, SESSION_SECRET)).not.toBeNull();
+    const t = await signSession(deps, SESSION_SECRET);
+    expect(await loadSession(deps.kv, t.value, SESSION_SECRET, deps.clock())).not.toBeNull();
     const p = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: `${SESSION_COOKIE}=${t.value}` } }), deps, { key: KEY });
     const ownerId = await deps.tenants.ownerTenantId();
     expect(p.via).toBe("session");
@@ -223,8 +225,8 @@ describe("review follow-ups", () => {
 
   it("signing a browser out through the legacy scope removes its device's global entry", async () => {
     const deps = makeDeps();
-    const t = await signSession(SESSION_SECRET);
-    const session = (await readSession(t.value, SESSION_SECRET))!;
+    const t = await signSession(deps, SESSION_SECRET);
+    const session = t.session;
     const p = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: `${SESSION_COOKIE}=${t.value}` } }), deps, { key: KEY });
     const index = new DeviceTokenIndex(deps.kv);
     expect(await index.get(p.device.tokenHash)).not.toBeNull();
