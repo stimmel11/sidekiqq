@@ -6,7 +6,7 @@ import { Notice } from "@/components/ui/Notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Segmented } from "@/components/ui/Segmented";
 import { getDeps } from "@/lib/deps";
-import { formatDay } from "@/lib/dashboard/format";
+import { dashboardTimeZone, formatDay } from "@/lib/dashboard/format";
 import { requireOwnerSession } from "@/lib/dashboard/owner";
 import type { Commitment } from "@/lib/models";
 import { CompleteButton } from "./CompleteButton";
@@ -27,12 +27,12 @@ const EMPTY: Record<Filter, [string, string]> = {
   all: ["No commitments yet", "They appear after the first inbox scan or when you tell SideKiqq about a promise."],
 };
 
-function Due({ c }: { c: Commitment }) {
+function Due({ c, tz }: { c: Commitment; tz: string }) {
   if (!c.dueAt) return <span>no due date</span>;
   return (
     <span className={c.status === "overdue" ? "text-danger-ink" : undefined}>
       {c.status === "overdue" ? "overdue, was due " : "due "}
-      {formatDay(c.dueAt)}
+      {formatDay(c.dueAt, tz)}
       {c.dueInferred && (
         <span className="ml-1.5 rounded-sm border border-dashed border-line-strong px-1 text-text-muted" title="SideKiqq guessed this date; nobody stated it.">
           inferred
@@ -46,7 +46,8 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
   await requireOwnerSession();
   const sp = await searchParams;
   const filter: Filter = sp.status === "overdue" || sp.status === "all" ? sp.status : "open";
-  const items = await getDeps().repos.commitments.list(filter);
+  const deps = getDeps();
+  const [items, tz] = await Promise.all([deps.repos.commitments.list(filter), dashboardTimeZone(deps)]);
   const [emptyTitle, emptyBody] = EMPTY[filter];
 
   return (
@@ -97,8 +98,8 @@ export default async function CommitmentsPage({ searchParams }: { searchParams: 
               }
               meta={
                 <span className="flex flex-wrap gap-x-4 gap-y-1">
-                  <Due c={c} />
-                  <span>made {formatDay(c.madeAt)}</span>
+                  <Due c={c} tz={tz} />
+                  <span>made {formatDay(c.madeAt, tz)}</span>
                   <span>from {c.source.kind}</span>
                 </span>
               }
