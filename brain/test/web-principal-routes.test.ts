@@ -260,10 +260,11 @@ describe("middleware: the session cookie reaches the new withPrincipal routes on
       // GET /api/alerts takes the session since slice 3b-ii (test/web-alerts-fallback.test.ts).
       "/api/alerts/x",
       "/api/followups",
-      // /api/devices/register takes the session since slice 3b-i (test/web-push-alerts.test.ts); pairing never does.
+      // /api/devices/register takes the session since slice 3b-i (test/web-push-alerts.test.ts), and
+      // /api/devices/pair-code since accounts A3 (test/session-pair-code.test.ts); `/api/devices` never does.
       "/api/devices/register/x",
       "/api/devices",
-      "/api/devices/pair-code",
+      "/api/devices/pair-code/x",
       "/api/connector-requests",
     ]) {
       expect((await middleware(mk(p, true))).status, p).toBe(401);

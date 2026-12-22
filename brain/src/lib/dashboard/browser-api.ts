@@ -118,3 +118,46 @@ export async function completeCommitment(id: string, fetchFn: FetchLike = defaul
   if (!ID.test(id)) return { ok: false, error: "Missing commitment id." };
   return post(fetchFn, `/api/commitments/${id}/complete`, undefined, { 404: "That commitment no longer exists." }, "Couldn't reach SideKiqq. Check your connection and try again.");
 }
+
+/** A pairing code minted by `POST /api/devices/pair-code` for the session's own tenant. */
+export type PairCodeOutcome = { ok: true; code: string; expiresAt: string; label?: string } | { ok: false; error: string };
+
+const PAIR_CODE = /^[0-9]{6}$/;
+const PAIR_FAILED = "Couldn't create a pairing code. Try again in a moment.";
+
+/**
+ * Mint a pairing code as the session (accounts A3, docs/WEBAPP.md §3.3). The code joins the
+ * session's own tenant; nothing in the request can name another one. Label: trimmed, ≤ 64.
+ */
+export async function createPairCode(label: string, fetchFn: FetchLike = defaultFetch()): Promise<PairCodeOutcome> {
+  const clean = label.trim().slice(0, 64);
+  let res: Response;
+  try {
+    res = await fetchFn("/api/devices/pair-code", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(clean ? { label: clean } : {}),
+    });
+  } catch {
+    return { ok: false, error: "Couldn't reach SideKiqq. Check your connection and try again." };
+  }
+  let body: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = await res.json();
+    if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
+  } catch {
+    // non-JSON reply; the status is enough
+  }
+  if (res.status >= 200 && res.status < 300) {
+    const { code, expiresAt } = body;
+    if (typeof code !== "string" || !PAIR_CODE.test(code) || typeof expiresAt !== "string" || Number.isNaN(Date.parse(expiresAt))) {
+      return { ok: false, error: PAIR_FAILED };
+    }
+    return { ok: true, code, expiresAt, ...(clean ? { label: clean } : {}) };
+  }
+  const out = outcomeFor(res.status, body, { 500: PAIR_FAILED, 503: PAIR_FAILED });
+  return out.ok ? { ok: false, error: PAIR_FAILED } : out;
+}

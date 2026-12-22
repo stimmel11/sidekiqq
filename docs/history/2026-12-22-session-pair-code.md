@@ -1,0 +1,1 @@
+- 2026-12-22: Accounts A3 session-auth pair-code (`crew/session-pair-code`): `POST /api/devices/pair-code` takes the dashboard session (fail-closed same-origin, never a device token) as well as the owner secret and mints the code for the credential's own tenant; the Devices screen posts to it from the browser instead of a server action. 1550 brain tests.

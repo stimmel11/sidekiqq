@@ -125,12 +125,13 @@ function fixedFetch(status: number, json: unknown = { ok: true }) {
 // ---- routes ----
 
 describe("middleware: the session cookie reaches /api/devices/register only", () => {
-  it("lets a cookie-only request through to register, not to pairing", async () => {
+  it("lets a cookie-only request through to register (and pair-code), nothing nearby", async () => {
     const c = `${SESSION_COOKIE}=${await signedOnly(SESSION_SECRET)}`;
     const pass = async (path: string, method = "POST") => (await middleware(new NextRequest(new URL(path, "http://localhost:3000"), { method, headers: { cookie: c } }))).headers.has("x-middleware-next");
     expect(await pass("/api/devices/register")).toBe(true);
     expect(await pass("/api/devices/register", "DELETE")).toBe(true);
-    expect(await pass("/api/devices/pair-code")).toBe(false);
+    // The session mints pairing codes since accounts A3 (test/session-pair-code.test.ts); redeeming takes no cookie.
+    expect(await pass("/api/devices/pair-code")).toBe(true);
     expect(await pass("/api/devices/register/x")).toBe(false);
   });
 });

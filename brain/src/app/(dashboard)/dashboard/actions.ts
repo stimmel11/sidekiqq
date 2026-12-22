@@ -3,42 +3,23 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDeps } from "@/lib/deps";
-import { config } from "@/lib/env";
 import { logout, requireOwnerSession } from "@/lib/dashboard/owner";
 import { disconnect, setCapability, startConnect } from "@/lib/connectors/manage";
 import { HttpError } from "@/lib/http";
-import { issueOwnerPairCode } from "@/lib/pairing";
 import { ownerTenantDeps } from "@/lib/tenancy";
 import { saveProfileForm } from "@/lib/dashboard/account";
 import type { ConfirmState } from "@/components/ui/ConfirmDialog";
 
 /**
  * Dashboard server actions. Each one re-checks the owner session (middleware already did).
- * Drafts (approve / discard), commitments (complete) and Talk (transcribe / ask / speak) are not
- * here: the browser posts those to the API routes as the session (lib/dashboard/browser-api.ts,
+ * Drafts (approve / discard), commitments (complete), Talk (transcribe / ask / speak) and pairing
+ * codes are not here: the browser posts those to the API routes as the session (lib/dashboard/browser-api.ts,
  * lib/talk/client.ts, docs/WEBAPP.md §4.2).
  */
 
 function str(form: FormData, name: string): string | null {
   const v = form.get(name);
   return typeof v === "string" ? v : null;
-}
-
-export type PairCodeState = { code?: string; expiresAt?: string; ttlSeconds?: number; label?: string; error?: string } | undefined;
-
-/** Same call as POST /api/devices/pair-code; the session replaces the owner-secret header. */
-export async function createPairCodeAction(_prev: PairCodeState, form: FormData): Promise<PairCodeState> {
-  await requireOwnerSession();
-  const raw = str(form, "label")?.trim() ?? "";
-  const label = raw.slice(0, 64) || undefined;
-  try {
-    const ttl = config.pairCodeTtlSeconds();
-    const { code, expiresAt } = await issueOwnerPairCode(getDeps(), ttl, label);
-    return { code, expiresAt, ttlSeconds: ttl, ...(label ? { label } : {}) };
-  } catch (err) {
-    console.error("[dashboard] pair code failed", err);
-    return { error: "Couldn't create a pairing code. Check the Redis connection and try again." };
-  }
 }
 
 // ------------------------------------------------------------------------- alert privacy
