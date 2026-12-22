@@ -5,7 +5,8 @@ import { sha256 } from "../crypto";
 import { getDeps, type Deps } from "../deps";
 import { globalKey } from "../platform/keys";
 import { LOGIN_PATH } from "./guard";
-import { readSession, SESSION_COOKIE, sessionCookieOptions, sessionSecretFromEnv, signSession, type SessionInfo } from "./session";
+import { issueSession, loadSession, revokeSessionId, type LoadedSession } from "../platform/sessions";
+import { clearedSessionCookieOptions, LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_SECONDS, sessionCookieOptions, sessionIdFromToken, sessionSecretFromEnv } from "./session";
 import { endWebSession, sessionNotEnded } from "./web-device";
 
 /** Node-side session helpers for dashboard server components and server actions. */
@@ -13,10 +14,9 @@ import { endWebSession, sessionNotEnded } from "./web-device";
 export const LOGIN_MAX_ATTEMPTS = 10;
 export const LOGIN_WINDOW_SECONDS = 15 * 60;
 
-/** A valid, unexpired session cookie that has not been signed out (docs/WEBAPP.md §4.2). */
+/** A v2 session the store accepts (lib/platform/sessions.ts) that has not been signed out (docs/WEBAPP.md §4.2). */
 export async function hasOwnerSession(): Promise<boolean> {
-  const jar = await cookies();
-  const session = await readSession(jar.get(SESSION_COOKIE)?.value, sessionSecretFromEnv());
+  const session = await currentSession();
   return session !== null && (await sessionNotEnded(getDeps, session));
 }
 
@@ -31,7 +31,7 @@ export type LoginResult = { ok: true } | { ok: false; error: string };
  * Check the owner secret and, on success, set the signed session cookie.
  * Attempts are limited per IP (hashed) so the login form cannot be used to brute-force OWNER_SECRET.
  */
-export async function loginWithOwnerSecret(deps: Deps, candidate: string, ip: string, now = new Date()): Promise<LoginResult> {
+export async function loginWithOwnerSecret(deps: Deps, candidate: string, ip: string, now: Date = deps.clock()): Promise<LoginResult> {
   const secret = sessionSecretFromEnv();
   if (!secret) return { ok: false, error: "Sign-in is turned off: set SESSION_SECRET (32+ characters) on the server." };
   const attempts = await deps.kv.incrWithTtl(globalKey("rl", "login", sha256(ip)), LOGIN_WINDOW_SECONDS);
@@ -44,38 +44,76 @@ export async function loginWithOwnerSecret(deps: Deps, candidate: string, ip: st
   }
   if (!valid) return { ok: false, error: "That owner secret didn't match." };
   // Accounts A1 (docs/WEBAPP.md §3.2): make sure the owner tenant record exists on the legacy
-  // prefix. Best effort: nothing reads it yet, so a failure must never block sign-in.
+  // prefix. Best effort: a failure must never block sign-in (the session then names no tenant).
+  let tenantId: string | null = null;
   try {
-    await deps.tenants.ensureOwnerTenant();
+    tenantId = (await deps.tenants.ensureOwnerTenant()).id;
   } catch (err) {
     console.error("[dashboard] owner tenant record not created", err instanceof Error ? err.message : "unknown error");
   }
-  const token = await signSession(secret, now);
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, token.value, sessionCookieOptions(token.expiresAt));
+  // Signing in again over a live session: end the old one (and its browser device) first. Best effort.
+  const previous = jar.get(SESSION_COOKIE)?.value;
+  if (previous) await endBrowserSession(deps, previous, secret);
+  let issued: Awaited<ReturnType<typeof issueSession>>;
+  try {
+    issued = await issueSession(deps.kv, secret, { role: "owner", tenantId, now });
+  } catch (err) {
+    console.error("[dashboard] session not created", err instanceof Error ? err.message : "unknown error");
+    return { ok: false, error: "Couldn't sign you in right now. Try again in a minute." };
+  }
+  jar.set(SESSION_COOKIE, issued.value, sessionCookieOptions(issued.session.expiresAt));
+  if (jar.get(LEGACY_SESSION_COOKIE)) jar.delete(LEGACY_SESSION_COOKIE);
   return { ok: true };
 }
 
-/** The signed-in session's nonce and expiry (null when there is no valid session). */
-export async function currentSession(): Promise<SessionInfo | null> {
+/**
+ * The signed-in session (null when the cookie is missing, forged, expired, revoked, or the data
+ * store can't be read: fails closed). Reading it slides the idle expiry (lib/platform/sessions.ts).
+ */
+export async function currentSession(): Promise<LoadedSession | null> {
   const jar = await cookies();
-  return readSession(jar.get(SESSION_COOKIE)?.value, sessionSecretFromEnv());
+  const value = jar.get(SESSION_COOKIE)?.value;
+  if (!value) return null;
+  let deps: Deps;
+  try {
+    deps = getDeps();
+  } catch {
+    return null; // No data store: no session can be checked.
+  }
+  return loadSession(deps.kv, value, sessionSecretFromEnv(), deps.clock());
 }
 
 /**
- * Sign this browser out: revoke its `web` device (and push subscription) and mark the session
- * ended so the old cookie no longer works on the API routes, then clear the cookie. The cookie is
- * cleared even if the data store fails.
+ * Revoke the v2 session a cookie names and clean up its browser (`web` device, push
+ * subscription, ended marker). Each step runs even if the other fails; errors are logged.
+ */
+async function endBrowserSession(deps: Deps, value: string, secret: string | null): Promise<void> {
+  const id = await sessionIdFromToken(value, secret);
+  if (!id) return;
+  try {
+    await revokeSessionId(deps.kv, id);
+  } catch (err) {
+    console.error("[dashboard] session record not revoked", err instanceof Error ? err.message : "unknown error");
+  }
+  try {
+    // Even if the record had already gone; the markers then outlive any session.
+    const now = deps.clock();
+    await endWebSession(deps, { nonce: id, expiresAt: new Date(now.getTime() + SESSION_MAX_SECONDS * 1000) }, { now });
+  } catch (err) {
+    console.error("[dashboard] web session not ended", err instanceof Error ? err.message : "unknown error");
+  }
+}
+
+/**
+ * Sign this browser out: revoke its v2 session record, revoke its `web` device (and push
+ * subscription) and mark the session ended, then clear the cookie (with the `__Host-` attributes,
+ * or the browser ignores it) and any v1 cookie. The cookie is cleared even if the data store fails.
  */
 export async function logout(deps?: Deps): Promise<void> {
   const jar = await cookies();
-  const session = await readSession(jar.get(SESSION_COOKIE)?.value, sessionSecretFromEnv());
-  if (session && deps) {
-    try {
-      await endWebSession(deps, session);
-    } catch (err) {
-      console.error("[dashboard] web session not ended", err instanceof Error ? err.message : "unknown error");
-    }
-  }
-  jar.delete(SESSION_COOKIE);
+  const value = jar.get(SESSION_COOKIE)?.value;
+  if (value && deps) await endBrowserSession(deps, value, sessionSecretFromEnv());
+  jar.set(SESSION_COOKIE, "", clearedSessionCookieOptions());
+  if (jar.get(LEGACY_SESSION_COOKIE)) jar.delete(LEGACY_SESSION_COOKIE);
 }

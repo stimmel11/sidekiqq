@@ -14,7 +14,8 @@ import { setCapability, type Connection } from "@/lib/connectors/manage";
 import { ConnectionUnusableError, type Connector } from "@/lib/connectors/types";
 import { executeTool, TOOL_ALIASES, toolDefinitions } from "@/lib/assistant/tools";
 import { connectionActions, connectionsNotice, STATUS_PRESENTATION } from "@/lib/dashboard/connections";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { sessionCookie as issueCookie, signedOnly } from "./session-helpers";
 import { middleware } from "@/middleware";
 import { makeDeps, pairDevice, params, req, type TestDeps } from "./fakes";
 
@@ -36,7 +37,7 @@ async function connectGoogle(deps: TestDeps, extra: Record<string, unknown> = {}
 }
 
 async function sessionCookie(): Promise<string> {
-  return `${SESSION_COOKIE}=${(await signSession(SESSION_SECRET)).value}`;
+  return issueCookie(SESSION_SECRET);
 }
 
 async function list(deps: TestDeps): Promise<Connection[]> {
@@ -65,7 +66,7 @@ describe("connections routes: owner only (docs/CONNECTORS.md §9)", () => {
     setDeps(deps);
     const { token } = await pairDevice(deps, "phone");
     const cookie = await sessionCookie();
-    const forged = `${SESSION_COOKIE}=${(await signSession("another-secret-that-is-long-enough-0000")).value}`;
+    const forged = await issueCookie("another-secret-that-is-long-enough-0000");
     const cases: Record<string, string>[] = [{}, { authorization: `Bearer ${token}` }, { authorization: `Bearer ${token}`, cookie }, { cookie: forged }];
     for (const headers of cases) {
       expect((await listGet(req("GET", "/api/connections", { headers }), params({}))).status).toBe(401);
@@ -98,7 +99,7 @@ describe("connections routes: owner only (docs/CONNECTORS.md §9)", () => {
   });
 
   it("middleware: the cookie reaches only the connections API; connect/callback legs are public", async () => {
-    const cookie = (await signSession(SESSION_SECRET)).value;
+    const cookie = await signedOnly(SESSION_SECRET);
     const mk = (path: string, withCookie: boolean) => {
       const headers = new Headers();
       if (withCookie) headers.set("cookie", `${SESSION_COOKIE}=${cookie}`);

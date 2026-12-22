@@ -4,7 +4,8 @@ import { optional, required } from "./env";
 import { safeEqual } from "./crypto";
 import { bearerToken, errorResponse, HttpError } from "./http";
 import type { DeviceRecord } from "./models";
-import { readSession, SESSION_COOKIE, sessionSecretFromEnv } from "./dashboard/session";
+import { SESSION_COOKIE, sessionSecretFromEnv } from "./dashboard/session";
+import { loadSession } from "./platform/sessions";
 import { SessionEndedError, sessionNotEnded, sessionWebDevice } from "./dashboard/web-device";
 import { ownerTenantDeps, resolveDeviceToken, type ResolvedDevice } from "./tenancy";
 
@@ -65,7 +66,13 @@ export async function requireOwnerOrSession(req: Request, env: Record<string, st
     if (!isOwnerSecret(header)) throw new HttpError(401, "Owner authentication required", "unauthorized");
     return "secret";
   }
-  const session = await readSession(cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(env));
+  let session = null;
+  try {
+    const deps = getDeps();
+    session = await loadSession(deps.kv, cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(env), deps.clock());
+  } catch {
+    session = null; // No data store: no session can be checked.
+  }
   if (!session || !(await sessionNotEnded(getDeps, session))) {
     throw new HttpError(401, "Owner authentication required", "unauthorized");
   }
@@ -128,9 +135,11 @@ export async function authenticatePrincipal(
     const resolved = await resolveDevice(req, deps);
     return { via: "device", ...resolved };
   }
-  const session = await readSession(cookieValue(req, SESSION_COOKIE), sessionSecretFromEnv(opts.env ?? process.env));
-  if (!session) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
+  const value = cookieValue(req, SESSION_COOKIE);
+  if (!value) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
   requireSameOrigin(req);
+  const session = await loadSession(deps.kv, value, sessionSecretFromEnv(opts.env ?? process.env), deps.clock());
+  if (!session) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
   // Dashboard sessions are owner-only until Google sign-in (A3).
   const owner = await ownerTenantDeps(deps);
   let device: DeviceRecord;
