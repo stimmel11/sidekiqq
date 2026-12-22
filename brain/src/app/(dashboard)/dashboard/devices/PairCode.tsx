@@ -1,9 +1,12 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { buttonClass } from "@/components/ui/Button";
-import { createPairCodeAction, type PairCodeState } from "../actions";
+import { SESSION_EXPIRED, createPairCode } from "@/lib/dashboard/browser-api";
+
+type PairCodeState = { code?: string; expiresAt?: string; label?: string; error?: string } | undefined;
 
 function Submit({ again }: { again: boolean }) {
   const { pending } = useFormStatus();
@@ -30,8 +33,19 @@ function Countdown({ expiresAt }: { expiresAt: string }) {
   );
 }
 
+/**
+ * Mints a pairing code from the browser as the signed-in session (`POST /api/devices/pair-code`,
+ * accounts A3): the code joins this session's own account.
+ */
 export function PairCode() {
-  const [state, action] = useActionState<PairCodeState, FormData>(createPairCodeAction, undefined);
+  const router = useRouter();
+  const [state, action] = useActionState<PairCodeState, FormData>(async (_prev, form) => {
+    const label = form.get("label");
+    const r = await createPairCode(typeof label === "string" ? label : "");
+    if (r.ok) return { code: r.code, expiresAt: r.expiresAt, ...(r.label ? { label: r.label } : {}) };
+    if (r.error === SESSION_EXPIRED) router.replace(`/login?next=${encodeURIComponent("/dashboard/devices")}`);
+    return { error: r.error };
+  }, undefined);
   return (
     <div className="flex flex-col gap-5">
       <form action={action} className="flex flex-col gap-3 sm:flex-row sm:items-end">

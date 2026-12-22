@@ -166,8 +166,9 @@ Rules that keep the legacy prefix safe:
   Google test-user limit until verification is done.
 - The owner tenant is marked `role: "owner"`. Only it may use `OWNER_SECRET` routes (ops
   endpoints). `OWNER_SECRET` maps to the owner tenant and never to any other.
-- `POST /api/devices/pair-code` is owner-secret only today; it moves to a session principal so
-  each customer pairs devices from their own Devices screen.
+- `POST /api/devices/pair-code` takes the owner secret or a session (done in A3, session-auth
+  pair-code: fail-closed same-origin, never a device token), and the code joins the credential's own
+  tenant, so each customer pairs devices from their own Devices screen once sessions name customers.
 - Connector requests become a platform queue (`g:connreq`), each row with `sha256(tenantId)` and
   the request text only, so the owner/crew sees every customer's requests without reading their
   data. Customers see their own requests only.
@@ -793,9 +794,18 @@ Multi-tenant accounts (before any second customer):
   note, PR link, hash or source (no customer route until sessions). The owner's legacy
   `<root>:connector_requests` rows are copied in once (ids kept, `g:connreq:imported` marker,
   60 s `import-lock`); the old hash stays for rollback and is no longer written.
+  **A3 session-auth pair-code done 2026-12-22 (`crew/session-pair-code`):** `POST /api/devices/pair-code`
+  accepts the dashboard session as well as the owner secret (`requireOwnerOrSessionTenant` in
+  `lib/auth.ts`: an `Authorization` header must be the owner secret and never falls back to the
+  cookie; a session write needs the fail-closed same-origin check before the session is read; a
+  device token is 401). The tenant comes from the credential only (sessions are owner-only, so the
+  owner tenant until Google sign-in; that slice changes the one line in `requireOwnerOrSessionTenant`).
+  Middleware lets the cookie reach exactly that path. The Devices screen posts to the route from the
+  browser (`createPairCode` in `lib/dashboard/browser-api.ts`); the `createPairCodeAction` server
+  action is gone. Codes stay 6 digits. `requireOwnerOrSession` now also accepts an `Origin` equal to
+  `APP_URL` (as `requireSameOrigin` already did), so owner routes work behind a proxy too.
   Still to come in A3: Google sign-in,
-  v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env time-zone readers),
-  session-auth pair-code.
+  v2 sessions, per-tenant profile (sign-up/Account editing and the remaining env time-zone readers).
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.

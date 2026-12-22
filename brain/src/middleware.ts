@@ -23,12 +23,18 @@ const PRINCIPAL_ROUTES = [
   /^\/api\/commitments(\/[A-Za-z0-9_-]{1,64}\/complete)?$/,
   // GET /api/commands and the ack only; POST /api/commands stays withDevice, so a cookie alone gets 401 there.
   /^\/api\/commands(\/[A-Za-z0-9_-]{1,64}\/ack)?$/,
-  // Web Push on/off for this browser (POST/DELETE). Pairing routes stay out: a cookie alone gets 401 there.
+  // Web Push on/off for this browser (POST/DELETE). `/api/devices/pair` stays public and takes no cookie.
   /^\/api\/devices\/register$/,
   // GET /api/alerts: the web app's 60 s fallback while open (no other method is exported).
   /^\/api\/alerts$/,
 ];
 const isPrincipalRoute = (p: string) => PRINCIPAL_ROUTES.some((r) => r.test(p));
+/**
+ * Owner-or-session routes that act for the caller's tenant (`requireOwnerOrSessionTenant` in
+ * lib/auth.ts: owner secret, or the session cookie with the fail-closed same-origin check; a
+ * device token is refused there). Exact paths only.
+ */
+const SESSION_TENANT_ROUTES = ["/api/devices/pair-code"];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -38,6 +44,7 @@ export function middleware(req: NextRequest) {
   if (PUBLIC_CONNECTIONS.test(pathname)) return apiNext();
   if (isConnectionsApi(pathname) && req.cookies.has(SESSION_COOKIE)) return apiNext();
   if (isPrincipalRoute(pathname) && req.cookies.has(SESSION_COOKIE)) return apiNext();
+  if (SESSION_TENANT_ROUTES.includes(pathname) && req.cookies.has(SESSION_COOKIE)) return apiNext();
   const hasAuth = /^Bearer\s+\S+/i.test(req.headers.get("authorization") ?? "") || req.headers.has("x-owner-secret") || req.headers.has("x-cron-secret");
   if (!hasAuth) return NextResponse.json({ error: "Missing bearer token", code: "unauthorized" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   return apiNext();

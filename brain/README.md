@@ -22,7 +22,7 @@ All endpoints take and return JSON and require `Authorization: Bearer <device to
 | POST | `/api/drafts/:id/approve` | `{ ok: true }`. **The only code path that sends email.** |
 | POST | `/api/devices/register` | `{ fcmToken, device }` → `{ ok: true }` (attaches FCM token to the calling device) |
 | GET/POST | `/api/cron/scan` | `Authorization: Bearer $CRON_SECRET` (Vercel Cron, daily on Hobby / every 30 min on Pro) |
-| POST | `/api/devices/pair-code` | **Owner secret** (`Authorization: Bearer $OWNER_SECRET` or `X-Owner-Secret`). Body `{ label? }` → `{ code, expiresAt, ttlSeconds }` |
+| POST | `/api/devices/pair-code` | **Owner secret** (`Authorization: Bearer $OWNER_SECRET` or `X-Owner-Secret`), or the signed-in dashboard session (same-origin only; never a device token). Body `{ label? }` → `{ code, expiresAt, ttlSeconds }` |
 | POST | `/api/devices/pair` | **No auth.** `{ code, device, name? }` → `{ token, deviceId, device }` |
 | GET | `/api/devices` | **Owner secret** (header). `{ items: DeviceSummary[] }`: live devices, no secrets |
 | POST | `/api/devices/:id/revoke` | **Owner secret** (header). Cuts off a lost device → `{ ok: true, sessionEnded? }` (a browser is also signed out of the dashboard) |
@@ -37,7 +37,7 @@ already sending), 410 (Gmail draft deleted), 413/415/422 (audio), 429 (pairing r
 503 (server not configured).
 
 ### Pairing flow
-1. The owner (phone app settings, or curl) calls `POST /api/devices/pair-code` with the owner secret and gets a 6-digit code (single use, 10 min).
+1. The owner (phone app settings, or curl) calls `POST /api/devices/pair-code` with the owner secret (or uses the dashboard's Devices screen) and gets a 6-digit code (single use, 10 min).
 2. The device calls `POST /api/devices/pair` with the code and gets a long-lived `token`. Store it in Android Keystore / EncryptedSharedPreferences.
 3. The device calls `POST /api/devices/register` with its FCM token.
 

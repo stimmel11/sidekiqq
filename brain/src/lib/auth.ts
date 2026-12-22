@@ -72,11 +72,34 @@ export async function requireOwnerOrSession(req: Request, env: Record<string, st
   if (req.method !== "GET" && req.method !== "HEAD") {
     const site = req.headers.get("sec-fetch-site");
     const origin = req.headers.get("origin");
-    if ((site && site !== "same-origin") || (origin && origin !== new URL(req.url).origin)) {
+    if ((site && site !== "same-origin") || (origin && origin !== new URL(req.url).origin && origin !== appOrigin())) {
       throw new HttpError(403, "Cross-site request refused", "cross_site");
     }
   }
   return "session";
+}
+
+/**
+ * Owner-or-session routes that act for a tenant (accounts A3, docs/WEBAPP.md §3.3): the owner
+ * secret, or a signed-in dashboard session, and the deps of the tenant that credential belongs to.
+ * The tenant comes only from the credential, never from a header, body or query. Session callers
+ * also pass the fail-closed same-origin check (`requireSameOrigin`) on writes, before the session
+ * is looked at (also on a GET, harmlessly: the route only takes POST). A device token is never enough (it is not the owner secret: 401).
+ * Dashboard sessions are owner-only until Google sign-in, so both resolve to the owner tenant.
+ */
+export async function requireOwnerOrSessionTenant(
+  req: Request,
+  base: Deps = getDeps(),
+  env: Record<string, string | undefined> = process.env,
+): Promise<{ via: "secret" | "session"; deps: Deps }> {
+  const header = req.headers.get("x-owner-secret") ?? bearerToken(req);
+  if (header === null) {
+    // Any other `Authorization` (not a bearer) never falls back to the cookie.
+    if (req.headers.has("authorization") || !cookieValue(req, SESSION_COOKIE)) throw new HttpError(401, "Owner authentication required", "unauthorized");
+    requireSameOrigin(req);
+  }
+  const via = await requireOwnerOrSession(req, env);
+  return { via, deps: await ownerTenantDeps(base) };
 }
 
 /**
