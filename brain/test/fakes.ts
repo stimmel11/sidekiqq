@@ -294,7 +294,8 @@ export function makeDeps(
   const clock = () => now;
   const kv = new MemoryKV(() => now.getTime());
   const tenants = new TenantRegistry(kv, clock);
-  const repos = createRepos(kv, { prefix: "t", clock, conversationTtlSeconds: 3600, conversationMaxMessages: 20 });
+  const profile = new ProfileStore(kv, "t", async () => "owner", clock);
+  const repos = createRepos(kv, { prefix: "t", clock, timeZone: async () => (await profile.resolve()).timezone, conversationTtlSeconds: 3600, conversationMaxMessages: 20 });
   const key = randomBytes(32);
   const connections = new ConnectionStore(kv, "t", () => ({ current: key }));
   const ws = new FakeWorkspace();
@@ -360,7 +361,7 @@ export function makeDeps(
     webPush: () => webPushFake,
     webPushSubs: new WebPushStore(kv, "t", () => ({ current: key })),
     alertSettings: new AlertSettingsStore(kv, "t"),
-    profile: new ProfileStore(kv, "t", async () => "owner", clock),
+    profile,
     transcriber: () =>
       opts.transcriber ?? {
         name: "fake",

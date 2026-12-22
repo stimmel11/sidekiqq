@@ -44,8 +44,8 @@ export type ProfileSaveOutcome = "saved" | "unchanged" | "name" | "timezone" | "
 
 /**
  * Validates the form and writes only the fields that differ from what the tenant sees now, so
- * submitting the form unchanged doesn't pin the owner's env defaults (`OWNER_NAME`/`OWNER_TIMEZONE`)
- * into storage. Both fields are checked before anything is written. Never throws.
+ * submitting the form unchanged doesn't pin the owner's env defaults
+ * into storage (lib/profile.ts has them). Both fields are checked before anything is written. Never throws.
  */
 export async function saveProfileForm(profile: ProfileStore, fields: { name: unknown; timezone: unknown }): Promise<ProfileSaveOutcome> {
   const name = normalizeProfileName(fields.name);
