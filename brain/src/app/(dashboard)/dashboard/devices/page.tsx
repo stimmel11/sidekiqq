@@ -7,7 +7,7 @@ import { Notice } from "@/components/ui/Notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getDeps } from "@/lib/deps";
 import { findSessionWebDeviceId } from "@/lib/dashboard/web-device";
-import { formatDateTime } from "@/lib/dashboard/format";
+import { dashboardTimeZone, formatDateTime } from "@/lib/dashboard/format";
 import { currentSession, requireOwnerSession } from "@/lib/dashboard/owner";
 import { alertPrivacyNotice } from "@/lib/dashboard/alert-privacy";
 import { AlertsToggle } from "./AlertsToggle";
@@ -28,8 +28,10 @@ export default async function DevicesPage({ searchParams }: { searchParams: Prom
   let thisBrowserId: string | null = null;
   let vapidPublicKey: string | null = null;
   const webAlertsOn = new Set<string>();
+  let tz = "UTC"; // only used when the list loaded, which also resolves the zone
   try {
     const deps = getDeps();
+    tz = await dashboardTimeZone(deps);
     try {
       const sender = deps.webPush();
       vapidPublicKey = sender.enabled ? sender.publicKey : null;
@@ -94,8 +96,8 @@ export default async function DevicesPage({ searchParams }: { searchParams: Prom
               }
               meta={
                 <span className="flex flex-wrap gap-x-4 gap-y-1">
-                  <span>paired {formatDateTime(d.createdAt)}</span>
-                  <span>{d.lastSeenAt ? `last seen ${formatDateTime(d.lastSeenAt)}` : "not seen yet"}</span>
+                  <span>paired {formatDateTime(d.createdAt, tz)}</span>
+                  <span>{d.lastSeenAt ? `last seen ${formatDateTime(d.lastSeenAt, tz)}` : "not seen yet"}</span>
                 </span>
               }
             />

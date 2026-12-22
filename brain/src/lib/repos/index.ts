@@ -39,6 +39,11 @@ export interface RepoOptions {
   /** Days of proactive alerts kept for polling devices. Default 7. */
   alertRetentionDays?: number;
   clock?: () => Date;
+  /**
+   * The tenant's IANA time zone for zone-less due dates and draft read-backs (accounts A3: the
+   * tenant's profile, `ProfileStore.resolve()`). Required so no repo silently uses OWNER_TIMEZONE.
+   */
+  timeZone: () => Promise<string>;
   /** The tenant these repos belong to (accounts A2-i); devices then write the global token index. */
   tenantId?: string | null;
   /** Lets devices keep the global FCM index across tenants (accounts A2-iv). */
@@ -48,12 +53,12 @@ export interface RepoOptions {
 export function createRepos(kv: KV, o: RepoOptions): Repos {
   const clock = o.clock ?? (() => new Date());
   return {
-    commitments: new CommitmentsRepo(kv, o.prefix, clock),
+    commitments: new CommitmentsRepo(kv, o.prefix, clock, o.timeZone),
     followups: new FollowUpsRepo(kv, o.prefix, clock),
     clients: new ClientsRepo(kv, o.prefix, clock),
     timeline: new TimelineRepo(kv, o.prefix, clock),
     decisions: new DecisionsRepo(kv, o.prefix, clock),
-    drafts: new DraftsRepo(kv, o.prefix, clock),
+    drafts: new DraftsRepo(kv, o.prefix, clock, o.timeZone),
     devices: new DevicesRepo(kv, o.prefix, clock, o.tenantId ?? null, o.tenantPrefixOf ?? null),
     conversations: new ConversationsRepo(kv, o.prefix, o.conversationTtlSeconds, o.conversationMaxMessages),
     pairing: new PairingRepo(kv, o.prefix),

@@ -4,7 +4,7 @@ import { Tag } from "@/components/ui/Badge";
 import { ButtonLink } from "@/components/ui/Button";
 import { getDeps } from "@/lib/deps";
 import { draftFingerprint } from "@/lib/confirmation";
-import { formatDateTime } from "@/lib/dashboard/format";
+import { dashboardTimeZone, formatDateTime } from "@/lib/dashboard/format";
 import { requireOwnerSession } from "@/lib/dashboard/owner";
 import type { Draft } from "@/lib/models";
 import { DraftDecision } from "./DraftDecision";
@@ -13,12 +13,12 @@ export const metadata: Metadata = { title: "Draft" };
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-function Envelope({ draft }: { draft: Draft }) {
+function Envelope({ draft, tz }: { draft: Draft; tz: string }) {
   const invite = draft.kind === "calendar_invite";
   const rows: [string, string][] = invite
     ? [
         ["Invite", draft.to.join(", ")],
-        ["When", draft.when ? `${formatDateTime(draft.when.start)} – ${formatDateTime(draft.when.end)}` : "(no time)"],
+        ["When", draft.when ? `${formatDateTime(draft.when.start, tz)} – ${formatDateTime(draft.when.end, tz)}` : "(no time)"],
         ...(draft.location ? ([["Where", draft.location]] as [string, string][]) : []),
         ...(draft.conference === "meet" ? ([["Video", "Google Meet link added when sent"]] as [string, string][]) : []),
         ...(draft.conference === "zoom" ? ([["Video", "Zoom link added when sent"]] as [string, string][]) : []),
@@ -48,7 +48,8 @@ function Body({ text }: { text: string }) {
 export default async function DraftPage({ params }: { params: Promise<{ id: string }> }) {
   await requireOwnerSession();
   const { id } = await params;
-  const draft = await getDeps().repos.drafts.get(id);
+  const deps = getDeps();
+  const [draft, tz] = await Promise.all([deps.repos.drafts.get(id), dashboardTimeZone(deps)]);
   if (!draft) notFound();
   const pending = draft.status === "pending";
   const invite = draft.kind === "calendar_invite";
@@ -65,7 +66,7 @@ export default async function DraftPage({ params }: { params: Promise<{ id: stri
         <div className="min-w-0">
           <h1 className="break-words font-heading text-h1 text-text">{draft.subject || "(no subject)"}</h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 font-mono text-data text-text-muted">
-            <span>drafted {formatDateTime(draft.createdAt)}</span>
+            <span>drafted {formatDateTime(draft.createdAt, tz)}</span>
             {draft.client && <Tag>{draft.client}</Tag>}
             {!pending && <Tag tone={draft.status === "sent" ? "success" : "neutral"}>{draft.status}</Tag>}
           </p>
@@ -74,7 +75,7 @@ export default async function DraftPage({ params }: { params: Promise<{ id: stri
 
       <div className="rounded-lg border border-line bg-surface">
         <div className="border-b border-line px-5 py-4">
-          <Envelope draft={draft} />
+          <Envelope draft={draft} tz={tz} />
         </div>
         <div className="px-5 py-5">
           <Body text={draft.body} />
@@ -96,7 +97,7 @@ export default async function DraftPage({ params }: { params: Promise<{ id: stri
           }
           approveBody={
             <div className="flex flex-col gap-4">
-              <Envelope draft={draft} />
+              <Envelope draft={draft} tz={tz} />
               <div className="max-h-[40dvh] overflow-y-auto rounded-md border border-line bg-surface-sunken px-4 py-3">
                 <Body text={draft.body} />
               </div>
@@ -110,7 +111,7 @@ export default async function DraftPage({ params }: { params: Promise<{ id: stri
         />
       ) : (
         <p className="mt-6 text-body text-text-muted">
-          {draft.status === "sent" ? `${invite ? "Invite sent" : "Sent"} ${formatDateTime(draft.sentAt)}.` : "This draft was discarded. Nothing was sent."}
+          {draft.status === "sent" ? `${invite ? "Invite sent" : "Sent"} ${formatDateTime(draft.sentAt, tz)}.` : "This draft was discarded. Nothing was sent."}
         </p>
       )}
     </article>
