@@ -40,6 +40,12 @@ export const icons = {
       <path d="M11 18.5h2" />
     </svg>
   ),
+  account: (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden {...p}>
+      <circle cx="12" cy="8.5" r="3.5" />
+      <path d="M5 20a7 7 0 0 1 14 0" />
+    </svg>
+  ),
   connections: (
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden {...p}>
       <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />

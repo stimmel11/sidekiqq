@@ -1,0 +1,1 @@
+- 2026-12-21: Accounts A3 Account screen (`crew/account-profile`): `/dashboard/account` edits the tenant profile (name, time zone) with validation before any write and only changed fields stored. No API changes; nothing sends. 1537 brain tests.

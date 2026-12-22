@@ -32,7 +32,7 @@ served by the brain (same Next.js app, same origin), so it needs no new CORS rul
 | Hand-offs (call, join link) | yes, tap to open | §7 |
 | Connections | yes | Existing Connections screen |
 | Devices | yes | Pair native devices with a code; revoke (API done; button in the backlog) |
-| Account | yes (after accounts) | Sign out, sign out everywhere, delete account (§3.6) |
+| Account | yes | Name and time zone (done, owner); sign out everywhere, delete account (§3.6) after accounts |
 | Medallion, watch, glasses, car, Reachy start | no | Native (§9) |
 
 URLs stay where they are for now (`/login`, `/dashboard/*`) so slice 1 moves no routes. The
@@ -775,7 +775,10 @@ Multi-tenant accounts (before any second customer):
   says `{{OWNER_NAME}}` (filled per tenant, "the owner" when unset, so the block stays cacheable per
   tenant). `/api/ask` (runtime context, clock, zone-less tool dates), briefs and Top 5, the email scan
   and calendar-invite read-backs read the profile (`resolve()`: a store failure gives that tenant's
-  defaults). No route sets it yet: sign-up and an Account screen will.
+  defaults). **Account screen done 2026-12-21 (`crew/account-profile`):** `/dashboard/account`
+  sets name and zone (server action, owner session, `lib/dashboard/account.ts`; validated before any
+  write; only changed fields are written, so the owner's env defaults aren't pinned; resolved through
+  `ownerTenantDeps`). Sign-up will set it too.
   **A3 per-tenant transcription vocabulary done 2026-12-18 (`crew/transcribe-vocab`):**
   `/api/transcribe` passes the caller's tenant hint per request (`transcriptionVocabulary`,
   `TranscribeOptions.vocabulary` replaces the provider's built-in list; `transcriberFromEnv` no
@@ -819,8 +822,8 @@ Multi-tenant accounts (before any second customer):
   "Sign out everywhere" (needs a per-tenant session index), sweeping a `web` device as soon as its
   session idles out (today: at the 90-day cap, or on sign-out/revoke).
   Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value and
-  readers route by `tenantId`), per-tenant profile (sign-up/Account editing; the env
-  time-zone readers moved in `crew/profile-zones`), session-auth pair-code.
+  readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
+  `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`), session-auth pair-code.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.
