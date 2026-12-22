@@ -8,7 +8,7 @@ import { Segmented } from "@/components/ui/Segmented";
 import { cx } from "@/components/ui/cx";
 import { getDeps } from "@/lib/deps";
 import { computeTop5, generateBrief } from "@/lib/briefing";
-import { formatDay, formatDateTime, formatLongToday, sentenceCase } from "@/lib/dashboard/format";
+import { dashboardTimeZone, formatDay, formatDateTime, formatLongToday, sentenceCase } from "@/lib/dashboard/format";
 import { requireOwnerSession } from "@/lib/dashboard/owner";
 import { BriefKindSchema, type BriefKind, type TopItem } from "@/lib/models";
 
@@ -22,7 +22,7 @@ const KINDS: { value: BriefKind; label: string }[] = [
   { value: "weekly", label: "Weekly" },
 ];
 
-function TopFive({ items }: { items: TopItem[] }) {
+function TopFive({ items, tz }: { items: TopItem[]; tz: string }) {
   if (!items.length) {
     return (
       <EmptyState title="Nothing needs you right now">
@@ -51,12 +51,12 @@ function TopFive({ items }: { items: TopItem[] }) {
             <p className="mt-0.5 text-body text-text-muted">{item.why}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2 sm:hidden">
               <Badge importance={item.importance} />
-              {item.dueAt && <span className="font-mono text-data text-text-muted">due {formatDay(item.dueAt)}</span>}
+              {item.dueAt && <span className="font-mono text-data text-text-muted">due {formatDay(item.dueAt, tz)}</span>}
             </div>
           </div>
           <div className="hidden flex-col items-end gap-2 sm:flex">
             <Badge importance={item.importance} />
-            {item.dueAt && <span className="font-mono text-data text-text-muted">due {formatDay(item.dueAt)}</span>}
+            {item.dueAt && <span className="font-mono text-data text-text-muted">due {formatDay(item.dueAt, tz)}</span>}
           </div>
         </li>
       ))}
@@ -66,16 +66,17 @@ function TopFive({ items }: { items: TopItem[] }) {
 
 async function TopFiveSection() {
   try {
-    const { items, updatedAt } = await computeTop5(getDeps());
+    const deps = getDeps();
+    const [{ items, updatedAt }, tz] = await Promise.all([computeTop5(deps), dashboardTimeZone(deps)]);
     return (
       <section aria-labelledby="top5" className="mb-10">
         <div className="mb-3 flex items-baseline justify-between gap-4">
           <h2 id="top5" className="font-heading text-h2">
             Top 5 actions
           </h2>
-          <span className="font-mono text-data text-text-muted">updated {formatDateTime(updatedAt)}</span>
+          <span className="font-mono text-data text-text-muted">updated {formatDateTime(updatedAt, tz)}</span>
         </div>
-        <TopFive items={items} />
+        <TopFive items={items} tz={tz} />
       </section>
     );
   } catch (err) {
@@ -88,8 +89,10 @@ async function TopFiveSection() {
 
 async function BriefSections({ kind }: { kind: BriefKind }) {
   let brief;
+  let tz: string;
   try {
-    brief = await generateBrief(getDeps(), kind);
+    const deps = getDeps();
+    [brief, tz] = await Promise.all([generateBrief(deps, kind), dashboardTimeZone(deps)]);
   } catch (err) {
     console.error("[dashboard] brief failed", err);
     return <EmptyState title="The brief couldn't be built">The data store didn't respond. Reload in a minute.</EmptyState>;
@@ -116,7 +119,7 @@ async function BriefSections({ kind }: { kind: BriefKind }) {
           </Card>
         ))}
       </div>
-      <p className="mt-3 font-mono text-data text-text-muted">generated {formatDateTime(brief.generatedAt)}</p>
+      <p className="mt-3 font-mono text-data text-text-muted">generated {formatDateTime(brief.generatedAt, tz)}</p>
     </>
   );
 }
@@ -136,9 +139,16 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   await requireOwnerSession();
   const parsed = BriefKindSchema.safeParse((await searchParams).kind ?? "daily");
   const kind = parsed.success ? parsed.data : "daily";
+  // The owner's zone from the profile; only a broken deployment (getDeps throws) shows UTC, and the sections below report that.
+  let tz = "UTC";
+  try {
+    tz = await dashboardTimeZone(getDeps());
+  } catch {
+    /* sections show their own errors */
+  }
   return (
     <>
-      <PageHeader title="Today" lede={formatLongToday()} />
+      <PageHeader title="Today" lede={formatLongToday(tz)} />
       <Suspense fallback={<div aria-hidden className="mb-10 h-72 rounded-lg bg-surface-sunken motion-safe:animate-pulse" />}>
         <TopFiveSection />
       </Suspense>

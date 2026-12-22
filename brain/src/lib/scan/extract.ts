@@ -7,7 +7,6 @@ import {
   type Confidence,
   type Importance,
 } from "../models";
-import { config } from "../env";
 import { normalizeOwnerDate } from "../util";
 
 /**
@@ -114,18 +113,19 @@ function bool(v: unknown): boolean {
 
 /**
  * Normalise a due date. Accepts ISO dates/datetimes; date-only values are pinned to 23:59 in
- * the OWNER's time zone (so "due Friday" is not overdue until Friday is over in Denver), and
- * zone-less datetimes are read as owner-local time rather than server UTC.
+ * the tenant's time zone (so "due Friday" is not overdue until Friday is over where they live), and
+ * zone-less datetimes are read as tenant-local time rather than server UTC. The zone is required
+ * (the tenant's profile, lib/profile.ts): there is no OWNER_TIMEZONE fallback.
  * Unparseable/relative strings ("next week") return undefined.
  */
-export function normalizeDue(v: unknown, timeZone = config.ownerTimezone()): string | undefined {
+export function normalizeDue(v: unknown, timeZone: string): string | undefined {
   const s = str(v, 100);
   if (!s) return undefined;
   if (!/^\d{4}-\d{2}-\d{2}($|T)/.test(s)) return undefined;
   return normalizeOwnerDate(s, { timeZone, dateOnly: "endOfDay" });
 }
 
-export function parseCommitment(raw: unknown, timeZone?: string): ExtractedCommitment | null {
+export function parseCommitment(raw: unknown, timeZone: string): ExtractedCommitment | null {
   const o = obj(raw);
   const who = str(o.who, 200);
   const what = str(o.what, 1000);
@@ -144,7 +144,7 @@ export function parseCommitment(raw: unknown, timeZone?: string): ExtractedCommi
   };
 }
 
-export function parseExtraction(raw: unknown, timeZone?: string): Extraction {
+export function parseExtraction(raw: unknown, timeZone: string): Extraction {
   const o = obj(raw);
   const categories = [
     ...new Set(arr(o.categories).map((c) => enumOf(CATEGORIES, c, "FYI" as Category)).filter((c) => c)),

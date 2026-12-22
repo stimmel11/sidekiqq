@@ -60,9 +60,17 @@ export function zonedTimeToUtc(y: number, mo: number, d: number, h: number, mi: 
   return guess;
 }
 
+/** Whether `normalizeOwnerDate` would use the zone for `s` (date-only or zone-less datetime). */
+export function dateNeedsZone(s: string | undefined | null): boolean {
+  if (!s) return false;
+  const v = s.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) || /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(v);
+}
+
 /**
- * Parse a date the model or a device gave us, interpreting zone-less values in the OWNER's time
- * zone (not the server's UTC). Date-only values become the start or end of that local day.
+ * Parse a date the model or a device gave us, interpreting zone-less values in the tenant's time
+ * zone (`opts.timeZone`, from the tenant profile; not the server's UTC). Date-only values become
+ * the start or end of that local day. With `timeZone: "America/Denver"`:
  *   "2026-10-23"             -> 23:59 (endOfDay) or 00:00 America/Denver
  *   "2026-10-23T17:00"       -> 17:00 America/Denver
  *   "2026-10-23T17:00-04:00" -> as given

@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { getDeps } from "@/lib/deps";
 import { listConnections, type Connection, type ConnectionCapability } from "@/lib/connectors/manage";
 import { connectionActions, connectionsNotice, STATUS_PRESENTATION } from "@/lib/dashboard/connections";
-import { formatDateTime } from "@/lib/dashboard/format";
+import { dashboardTimeZone, formatDateTime } from "@/lib/dashboard/format";
 import { requireOwnerSession } from "@/lib/dashboard/owner";
 import { connectConnectorAction, disconnectConnectorAction, setCapabilityAction } from "../actions";
 
@@ -61,7 +61,7 @@ function CapabilityRow({ c, cap, toggles }: { c: Connection; cap: ConnectionCapa
   );
 }
 
-function ConnectionCard({ c }: { c: Connection }) {
+function ConnectionCard({ c, tz }: { c: Connection; tz: string }) {
   const status = STATUS_PRESENTATION[c.status];
   const actions = connectionActions(c);
   return (
@@ -70,8 +70,8 @@ function ConnectionCard({ c }: { c: Connection }) {
         {(c.account || c.connectedAt || c.lastUsedAt) && (
           <p className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-data text-text-muted">
             {c.account && <span className="text-text">{c.account}</span>}
-            {c.connectedAt && <span>connected {formatDateTime(c.connectedAt)}</span>}
-            <span>{c.lastUsedAt ? `last used ${formatDateTime(c.lastUsedAt)}` : "not used recently"}</span>
+            {c.connectedAt && <span>connected {formatDateTime(c.connectedAt, tz)}</span>}
+            <span>{c.lastUsedAt ? `last used ${formatDateTime(c.lastUsedAt, tz)}` : "not used recently"}</span>
           </p>
         )}
         {c.lastError && <p className="text-body text-danger-ink">{c.lastError}</p>}
@@ -123,8 +123,10 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const notice = connectionsNotice(await searchParams);
   let items: Connection[] = [];
   let loadError = false;
+  let tz = "UTC"; // only used when items loaded, which also resolves the zone
   try {
-    items = await listConnections(getDeps());
+    const deps = getDeps();
+    [items, tz] = await Promise.all([listConnections(deps), dashboardTimeZone(deps)]);
   } catch (err) {
     console.error("[dashboard] connections failed", err);
     loadError = true;
@@ -148,7 +150,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
       ) : (
         <div className="flex flex-col gap-6">
           {items.map((c) => (
-            <ConnectionCard key={c.connectorId} c={c} />
+            <ConnectionCard key={c.connectorId} c={c} tz={tz} />
           ))}
         </div>
       )}

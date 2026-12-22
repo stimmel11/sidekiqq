@@ -819,8 +819,8 @@ Multi-tenant accounts (before any second customer):
   "Sign out everywhere" (needs a per-tenant session index), sweeping a `web` device as soon as its
   session idles out (today: at the 90-day cap, or on sign-out/revoke).
   Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value and
-  readers route by `tenantId`), per-tenant profile (sign-up/Account editing and the remaining env
-  time-zone readers), session-auth pair-code.
+  readers route by `tenantId`), per-tenant profile (sign-up/Account editing; the env
+  time-zone readers moved in `crew/profile-zones`), session-auth pair-code.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.
