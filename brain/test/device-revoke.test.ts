@@ -5,7 +5,8 @@ import { authenticatePrincipal, requireOwnerOrSession } from "@/lib/auth";
 import { draftFingerprint } from "@/lib/confirmation";
 import { invokeCapability } from "@/lib/connectors/invoke";
 import { sha256 } from "@/lib/crypto";
-import { readSession, SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { signSession } from "./session-helpers";
 import { endDeviceSession, isSessionEnded } from "@/lib/dashboard/web-device";
 import { revokeDevice } from "@/lib/devices";
 import { DeviceSummarySchema, RevokeDeviceResponseSchema } from "@/lib/models";
@@ -45,9 +46,9 @@ function setup(): TestDeps {
 
 /** A signed-in browser with its own `web` device. */
 async function browser(deps: TestDeps) {
-  const t = await signSession(SESSION_SECRET);
+  const t = await signSession(deps, SESSION_SECRET);
   const cookie = `${SESSION_COOKIE}=${t.value}`;
-  const session = (await readSession(t.value, SESSION_SECRET))!;
+  const session = t.session;
   const { device } = await authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie } }), deps);
   return { cookie, session, device };
 }
@@ -262,8 +263,9 @@ describe("revoking a browser", () => {
     const deps = setup();
     const { device } = await pairDevice(deps, "web");
     const created = Date.parse(device.createdAt);
-    expect(await endDeviceSession(deps, device, { now: new Date(created + 6 * 86400_000) })).toBe(false);
-    expect(await endDeviceSession(deps, device, { now: new Date(created + 8 * 86400_000) })).toBe(true);
+    // v2 sessions live at most 90 days from sign-in (SESSION_MAX_SECONDS).
+    expect(await endDeviceSession(deps, device, { now: new Date(created + 89 * 86400_000) })).toBe(false);
+    expect(await endDeviceSession(deps, device, { now: new Date(created + 91 * 86400_000) })).toBe(true);
   });
 
   it("a browser in use is always on record: a failed index write at first use leaves no usable device behind", async () => {
@@ -278,7 +280,7 @@ describe("revoking a browser", () => {
       }
       return hset(key, field, value);
     });
-    const cookie = `${SESSION_COOKIE}=${(await signSession(SESSION_SECRET)).value}`;
+    const cookie = `${SESSION_COOKIE}=${(await signSession(deps, SESSION_SECRET)).value}`;
     const call = () => authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie } }), deps);
     await expect(call()).rejects.toThrow("redis down");
     const { device } = await call();

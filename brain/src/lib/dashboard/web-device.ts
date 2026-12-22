@@ -1,15 +1,16 @@
 import { decrypt, encrypt, encryptionKeyFromEnv, sha256 } from "../crypto";
 import type { Deps } from "../deps";
 import type { DeviceRecord } from "../models";
-import { SESSION_TTL_SECONDS, type SessionInfo } from "./session";
+import { revokeSessionHash, sessionHash } from "../platform/sessions";
+import { SESSION_MAX_SECONDS, type SessionInfo } from "./session";
 
 /**
  * One `web` device per signed-in browser (docs/WEBAPP.md §4.2, slice 2c-iii).
  *
  * A dashboard session acts as its own device record (`withPrincipal` in lib/auth.ts), so a
  * browser's hand-offs, push subscription and revoke belong to that browser. Until v2 sessions
- * (accounts A3) the session is today's stateless v1 cookie, and its signed nonce (fresh on every
- * sign-in) identifies the browser: a session-nonce map
+ * (accounts A3) the session was a stateless v1 cookie; since v2 the session id (fresh on every
+ * sign-in, `SessionInfo.nonce`) identifies the browser the same way: a session-nonce map
  * `<prefix>:dashboard:session-device:<sha256(nonce)>` holds that device's token, AES-256-GCM
  * encrypted with TOKEN_ENCRYPTION_KEY (AAD bound to the nonce hash) and expiring with the session.
  *
@@ -18,7 +19,8 @@ import { SESSION_TTL_SECONDS, type SessionInfo } from "./session";
  *   device and uses the winner's, so one browser never ends up with two devices.
  * - Sign-out (`endWebSession`) revokes the device, clears its push subscription and marks the
  *   nonce ended, so the old cookie can't mint a new device on the API routes. Revoking the device
- *   through `POST /api/devices/:id/revoke` ends the session the same way (`endDeviceSession`).
+ *   through `POST /api/devices/:id/revoke` ends the session the same way (`endDeviceSession`),
+ *   and also revokes its v2 session record (the index entry keeps the session's hash, `s`).
  * - Each mint also sweeps devices whose session expired, and (once, while its stored token
  *   exists) retires the old shared "Owner web dashboard" device (kind `web`, or legacy kind `phone`).
  * - The owner pages, server actions and owner routes refuse an ended session too (`isSessionEnded`).
@@ -40,6 +42,8 @@ export class SessionEndedError extends Error {
 interface IndexEntry {
   exp: string;
   h: string;
+  /** `sessionHash` of the v2 session id (entries written before v2 sessions have none). */
+  s?: string;
 }
 
 function nonceHash(nonce: string) {
@@ -198,7 +202,7 @@ export async function sessionWebDevice(
   opts: { key?: Buffer; now?: Date } = {},
 ): Promise<DeviceRecord> {
   const key = opts.key ?? encryptionKeyFromEnv();
-  const now = opts.now ?? new Date();
+  const now = opts.now ?? deps.clock();
   const h = nonceHash(session.nonce);
   if (await deps.kv.get(endedKey(deps, h))) throw new SessionEndedError();
   const existing = await readMapped(deps, h, key);
@@ -210,7 +214,7 @@ export async function sessionWebDevice(
   const ex = ttlSeconds(session, now);
   // Indexed before the map names it: a device in use must always be traceable to its session, or
   // revoking it couldn't sign the browser out (endDeviceSession).
-  await deps.kv.hset(indexKey(deps), device.id, JSON.stringify({ exp: session.expiresAt.toISOString(), h } satisfies IndexEntry));
+  await deps.kv.hset(indexKey(deps), device.id, JSON.stringify({ exp: session.expiresAt.toISOString(), h, s: sessionHash(session.nonce) } satisfies IndexEntry));
   const sealed = encrypt(JSON.stringify({ id: device.id, t: token }), key, aad(h));
   const claimed = existing.state === "none" ? await deps.kv.set(mapKey(deps, h), sealed, { nx: true, exSeconds: ex }) : false;
   if (!claimed) {
@@ -252,7 +256,7 @@ export async function findSessionWebDeviceId(deps: Deps, session: SessionInfo, k
  * `web` device and clear its push subscription. Safe to call when no device was minted.
  */
 export async function endWebSession(deps: Deps, session: SessionInfo, opts: { key?: Buffer; now?: Date } = {}): Promise<void> {
-  const now = opts.now ?? new Date();
+  const now = opts.now ?? deps.clock();
   const h = nonceHash(session.nonce);
   await deps.kv.set(endedKey(deps, h), "1", { exSeconds: ttlSeconds(session, now) });
   let key: Buffer | null = opts.key ?? null;
@@ -287,12 +291,13 @@ export async function endDeviceSession(deps: Deps, device: Pick<DeviceRecord, "i
   if (!entry) {
     if ((await deps.kv.get(deviceEndedKey(deps, device.id))) !== null) return true;
     // A device is minted after its sign-in, so past a full session lifetime the cookie has expired.
-    return Date.parse(device.createdAt) + SESSION_TTL_SECONDS * 1000 < now.getTime();
+    return Date.parse(device.createdAt) + SESSION_MAX_SECONDS * 1000 < now.getTime();
   }
   const ex = ttlSeconds({ expiresAt: new Date(entry.exp) }, now);
   await deps.kv.set(endedKey(deps, entry.h), "1", { exSeconds: ex });
   // Before the index entry goes (revokeBrowser), so a repeated call still knows the session is over.
   await deps.kv.set(deviceEndedKey(deps, device.id), "1", { exSeconds: ex });
+  if (entry.s) await revokeSessionHash(deps.kv, entry.s);
   await revokeBrowser(deps, entry.h);
   await deps.kv.del(mapKey(deps, entry.h));
   return true;

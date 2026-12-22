@@ -3,7 +3,8 @@ import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { NextRequest } from "next/server";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { signedOnly } from "./session-helpers";
 import { middleware, config as middlewareConfig } from "@/middleware";
 import { buildCsp, makeNonce, PERMISSIONS_POLICY } from "@/lib/pwa/headers";
 import { GET as offlineGET } from "@/app/offline/route";
@@ -319,7 +320,7 @@ describe("app shell security headers", () => {
   });
 
   it("dashboard pages get CSP (forwarded to Next.js with the nonce), Permissions-Policy and nosniff", async () => {
-    const t = await signSession(SECRET);
+    const t = { value: await signedOnly(SECRET) };
     const res = await middleware(req("/dashboard/drafts", t.value));
     expect(res.headers.get("x-middleware-next")).toBe("1");
     const csp = res.headers.get("content-security-policy")!;
@@ -338,7 +339,7 @@ describe("app shell security headers", () => {
   });
 
   it("a client-supplied nonce header is overwritten", async () => {
-    const t = await signSession(SECRET);
+    const t = { value: await signedOnly(SECRET) };
     const res = await middleware(req("/dashboard", t.value, { "x-nonce": "AAAAAAAAAAAAAAAAAAAAAA==" }));
     expect(res.headers.get("x-middleware-request-x-nonce")).not.toBe("AAAAAAAAAAAAAAAAAAAAAA==");
   });

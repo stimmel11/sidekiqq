@@ -5,14 +5,16 @@ import { setDeps } from "@/lib/deps";
 import { sha256 } from "@/lib/crypto";
 import { globalKey } from "@/lib/platform/keys";
 import { pairCodes } from "@/lib/platform/pair-codes";
-import { SESSION_COOKIE, readSession, signSession } from "@/lib/dashboard/session";
-import { endWebSession } from "@/lib/dashboard/web-device";
+import { getDeps } from "@/lib/deps";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { revokeSessionCookie } from "@/lib/platform/sessions";
 import { SESSION_EXPIRED, createPairCode, type FetchLike } from "@/lib/dashboard/browser-api";
 import { resolveDeviceToken } from "@/lib/tenancy";
 import { middleware } from "@/middleware";
 import { POST as pairCode } from "@/app/api/devices/pair-code/route";
 import { POST as pair } from "@/app/api/devices/pair/route";
 import { makeDeps, NO_PARAMS, pairDevice, type TestDeps } from "./fakes";
+import { signSession, signedOnly } from "./session-helpers";
 
 /**
  * Accounts A3, session-auth pair-code (docs/WEBAPP.md §3.3): `POST /api/devices/pair-code` takes
@@ -22,7 +24,7 @@ import { makeDeps, NO_PARAMS, pairDevice, type TestDeps } from "./fakes";
 
 const OWNER_SECRET = "test-owner-secret-0123456789";
 const SESSION_SECRET = "test-session-secret-0123456789abcdef";
-const KEY = randomBytes(32);
+const KEY = randomBytes(32); // TOKEN_ENCRYPTION_KEY for the browser `web` device map
 const SAME = { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" };
 
 beforeEach(() => {
@@ -39,8 +41,9 @@ afterEach(() => {
 
 const pairKey = (code: string) => globalKey("pair", sha256(code));
 
+/** A v2 session issued into the current `setDeps` store (signed with `secret`). */
 async function cookieValue(secret = SESSION_SECRET): Promise<string> {
-  return (await signSession(secret)).value;
+  return (await signSession(getDeps(), secret)).value;
 }
 
 function request(headers: Record<string, string>, body?: unknown, path = "/api/devices/pair-code"): NextRequest {
@@ -141,10 +144,12 @@ describe("POST /api/devices/pair-code as the dashboard session", () => {
     expect(forged.status).toBe(401);
 
     const value = await cookieValue();
-    const session = (await readSession(value, SESSION_SECRET))!;
-    await endWebSession(deps, session, { key: KEY });
+    expect(await revokeSessionCookie(deps.kv, value, SESSION_SECRET)).toBe(true);
     const ended = await call({ cookie: `${SESSION_COOKIE}=${value}`, ...SAME });
     expect(ended.status).toBe(401);
+    // Correctly signed, but no session record behind it (passes the edge check only).
+    const recordless = await call({ cookie: `${SESSION_COOKIE}=${await signedOnly(SESSION_SECRET)}`, ...SAME });
+    expect(recordless.status).toBe(401);
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -221,6 +226,7 @@ describe("session pair-code edge cases", () => {
 
 describe("middleware: the cookie reaches exactly /api/devices/pair-code", () => {
   it.each(["/api/devices/pair-code/", "/api/devices/pair-codes", "/api/devices/pair-code/x", "/api/invites", "/api/devices"])("%s with only a cookie → 401 at the edge", async (path) => {
+    setup();
     const cookie = `${SESSION_COOKIE}=${await cookieValue()}`;
     const gate = await middleware(request({ cookie, ...SAME }, undefined, path));
     expect(gate.headers.has("x-middleware-next")).toBe(false);

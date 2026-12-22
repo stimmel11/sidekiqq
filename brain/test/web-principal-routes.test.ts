@@ -3,7 +3,9 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAsk } from "@/lib/assistant/ask";
 import { setDeps } from "@/lib/deps";
-import { SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { sessionCookie, signedOnly, signSession } from "./session-helpers";
+
 import { DASHBOARD_DEVICE_NAME } from "@/lib/dashboard/web-device";
 import { framesToWav } from "@/lib/talk/audio";
 import { middleware } from "@/middleware";
@@ -50,7 +52,7 @@ afterEach(() => {
 });
 
 async function cookie(secret = SESSION_SECRET): Promise<string> {
-  return `${SESSION_COOKIE}=${(await signSession(secret)).value}`;
+  return sessionCookie(secret);
 }
 
 function wav(): Uint8Array {
@@ -230,7 +232,7 @@ describe("session principal on the commitments routes", () => {
 
 describe("middleware: the session cookie reaches the new withPrincipal routes only", () => {
   it("lets the cookie through to ask/transcribe/speak/commitments, and nothing near them", async () => {
-    const value = (await signSession(SESSION_SECRET)).value;
+    const value = await signedOnly(SESSION_SECRET);
     const mk = (path: string, withCookie: boolean, method = "POST") => {
       const headers = new Headers();
       if (withCookie) headers.set("cookie", `${SESSION_COOKIE}=${value}`);

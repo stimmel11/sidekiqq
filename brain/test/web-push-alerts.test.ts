@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setDeps } from "@/lib/deps";
-import { readSession, SESSION_COOKIE, signSession } from "@/lib/dashboard/session";
+import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { sessionCookie, signedOnly, signSession } from "./session-helpers";
 import { endWebSession } from "@/lib/dashboard/web-device";
 import { middleware } from "@/middleware";
 import { DELETE as unregister, POST as register } from "@/app/api/devices/register/route";
@@ -51,7 +52,7 @@ afterEach(() => {
 });
 
 async function cookie(): Promise<string> {
-  return `${SESSION_COOKIE}=${(await signSession(SESSION_SECRET)).value}`;
+  return sessionCookie(SESSION_SECRET);
 }
 
 function webDevices(deps: TestDeps) {
@@ -125,7 +126,7 @@ function fixedFetch(status: number, json: unknown = { ok: true }) {
 
 describe("middleware: the session cookie reaches /api/devices/register only", () => {
   it("lets a cookie-only request through to register (and pair-code), nothing nearby", async () => {
-    const c = await cookie();
+    const c = `${SESSION_COOKIE}=${await signedOnly(SESSION_SECRET)}`;
     const pass = async (path: string, method = "POST") => (await middleware(new NextRequest(new URL(path, "http://localhost:3000"), { method, headers: { cookie: c } }))).headers.has("x-middleware-next");
     expect(await pass("/api/devices/register")).toBe(true);
     expect(await pass("/api/devices/register", "DELETE")).toBe(true);
@@ -195,9 +196,9 @@ describe("register: signed-out sessions and bearer precedence", () => {
   it("a signed-out session gets 401 on POST and DELETE, and nothing is stored", async () => {
     const deps = makeDeps();
     setDeps(deps);
-    const t = await signSession(SESSION_SECRET);
+    const t = await signSession(deps, SESSION_SECRET);
     const c = `${SESSION_COOKIE}=${t.value}`;
-    const session = (await readSession(t.value, SESSION_SECRET))!;
+    const session = t.session;
     await endWebSession(deps, session);
     const post = await register(req("POST", REGISTER_PATH, { headers: { cookie: c, ...SAME }, body: body() }), params({}));
     expect(post.status).toBe(401);
