@@ -1,7 +1,7 @@
 import { decrypt, encrypt, encryptionKeyFromEnv, sha256 } from "../crypto";
 import type { Deps } from "../deps";
 import type { DeviceRecord } from "../models";
-import { revokeSessionHash, sessionHash } from "../platform/sessions";
+import { revokeSessionHash, sessionHash, sessionSignedOutSince } from "../platform/sessions";
 import { SESSION_MAX_SECONDS, type SessionInfo } from "./session";
 
 /**
@@ -229,8 +229,10 @@ export async function sessionWebDevice(
     // The stored entry is unreadable (key rotated or corrupt): replace it.
     await deps.kv.set(mapKey(deps, h), sealed, { exSeconds: ex });
   }
-  // Signed out while we were minting: don't leave a live device behind.
-  if (await deps.kv.get(endedKey(deps, h))) {
+  // Signed out (this browser, or everywhere) while we were minting: don't leave a live device behind.
+  // The index entry above is written before this check, so a "sign out everywhere" that this check
+  // misses (its cutoff not yet written) reads the entry and revokes the device itself.
+  if ((await deps.kv.get(endedKey(deps, h))) || (await sessionSignedOutSince(deps.kv, session.nonce))) {
     await revokeBrowser(deps, h);
     await deps.kv.del(mapKey(deps, h));
     throw new SessionEndedError();
@@ -301,6 +303,64 @@ export async function endDeviceSession(deps: Deps, device: Pick<DeviceRecord, "i
   await revokeBrowser(deps, entry.h);
   await deps.kv.del(mapKey(deps, entry.h));
   return true;
+}
+
+/**
+ * "Sign out everywhere" for this tenant's browsers: end every indexed browser session (ended
+ * markers, so the cookies can't mint a new device), revoke its `web` device and push subscription,
+ * then revoke any `web` device the index lost track of. Paired native devices are not touched.
+ * Returns how many `web` devices were revoked. Store errors propagate; the session cutoff
+ * (lib/platform/sessions.ts) has already refused the cookies by the time this runs.
+ */
+export async function endAllWebSessions(deps: Deps, opts: { now?: Date } = {}): Promise<{ revoked: number; failed: number }> {
+  const now = opts.now ?? deps.clock();
+  const done = new Set<string>();
+  let failed = 0;
+  let index: Record<string, string> = {};
+  try {
+    index = await deps.kv.hgetall(indexKey(deps));
+  } catch (err) {
+    failed++;
+    console.error("[dashboard] web session index unreadable", err instanceof Error ? err.message : "unknown error");
+  }
+  for (const [id, raw] of Object.entries(index)) {
+    // One device's store error never stops the rest.
+    try {
+      const entry = parseIndexEntry(raw);
+      if (entry) {
+        const ex = ttlSeconds({ expiresAt: new Date(entry.exp) }, now);
+        await deps.kv.set(endedKey(deps, entry.h), "1", { exSeconds: ex });
+        await deps.kv.set(deviceEndedKey(deps, id), "1", { exSeconds: ex });
+        if (entry.s && /^[0-9a-f]{64}$/.test(entry.s)) await revokeSessionHash(deps.kv, entry.s);
+        await deps.kv.del(mapKey(deps, entry.h));
+      }
+      await revokeWebDevice(deps, id);
+      await deps.kv.hdel(indexKey(deps), id);
+      done.add(id);
+    } catch (err) {
+      failed++;
+      console.error("[dashboard] web device not revoked", err instanceof Error ? err.message : "unknown error");
+    }
+  }
+  // Any `web` device the index lost track of.
+  let devices: DeviceRecord[] = [];
+  try {
+    devices = await deps.repos.devices.list();
+  } catch (err) {
+    failed++;
+    console.error("[dashboard] device list unreadable", err instanceof Error ? err.message : "unknown error");
+  }
+  for (const d of devices) {
+    if (d.kind !== "web" || d.revoked || done.has(d.id)) continue;
+    try {
+      await revokeWebDevice(deps, d.id);
+      done.add(d.id);
+    } catch (err) {
+      failed++;
+      console.error("[dashboard] web device not revoked", err instanceof Error ? err.message : "unknown error");
+    }
+  }
+  return { revoked: done.size, failed };
 }
 
 /** True when this browser signed out; fails closed (true) if the store errors. */

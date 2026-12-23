@@ -15,6 +15,7 @@ const ERRORS: Record<string, string> = {
   name: "Use 1–60 letters, spaces or . , ' ’ - for your name.",
   timezone: "Pick a time zone from the list.",
   save: "Couldn't save your profile. Reload and try again.",
+  signout: "Couldn't sign out everywhere. Nothing changed; try again in a minute.",
 };
 
 export function accountNotice(q: { done?: string; error?: string }): { tone: "success" | "danger"; text: string } | null {

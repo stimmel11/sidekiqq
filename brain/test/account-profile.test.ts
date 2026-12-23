@@ -195,6 +195,9 @@ describe("Account page", () => {
     vi.spyOn(deps.profile, "get").mockRejectedValue(new Error("redis down"));
     const html = renderToStaticMarkup(await AccountPage({ searchParams: Promise.resolve({}) }));
     expect(html).toContain("Profile unavailable");
-    expect(html).not.toContain("<form");
+    // No profile form of defaults; the separate "Sign out everywhere" form still shows.
+    expect(html).not.toContain('name="timezone"');
+    expect(html).not.toContain('name="name"');
+    expect(html).toContain("Sign out everywhere");
   });
 });
