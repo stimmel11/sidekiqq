@@ -5,9 +5,10 @@ import { sha256 } from "../crypto";
 import { getDeps, type Deps } from "../deps";
 import { globalKey } from "../platform/keys";
 import { LOGIN_PATH } from "./guard";
-import { issueSession, loadSession, revokeSessionId, type LoadedSession } from "../platform/sessions";
+import { issueSession, loadSession, revokeAllSessions, revokeSessionId, type LoadedSession } from "../platform/sessions";
 import { clearedSessionCookieOptions, LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_SECONDS, sessionCookieOptions, sessionIdFromToken, sessionSecretFromEnv } from "./session";
-import { endWebSession, sessionNotEnded } from "./web-device";
+import { ownerTenantDeps } from "../tenancy";
+import { endAllWebSessions, endWebSession, sessionNotEnded } from "./web-device";
 
 /** Node-side session helpers for dashboard server components and server actions. */
 
@@ -117,3 +118,41 @@ export async function logout(deps?: Deps): Promise<void> {
   jar.set(SESSION_COOKIE, "", clearedSessionCookieOptions());
   if (jar.get(LEGACY_SESSION_COOKIE)) jar.delete(LEGACY_SESSION_COOKIE);
 }
+
+/**
+ * "Sign out everywhere" (Account screen; docs/WEBAPP.md §4): refuse every owner session created up
+ * to now (including this browser's), revoke each signed-in browser's `web` device and push
+ * subscription, and clear this browser's cookie. Paired native devices (phone, watch, glasses,
+ * Reachy) keep their tokens; they are revoked on the Devices screen. False only when the sessions
+ * couldn't be ended (the store refused the cutoff); then nothing changed and the cookie stays.
+ * `partial` when every session is signed out but some browser device couldn't be revoked (it may
+ * still get alerts until it is revoked on the Devices screen).
+ */
+export async function signOutEverywhere(deps: Deps): Promise<SignOutEverywhereResult> {
+  const now = deps.clock();
+  try {
+    await revokeAllSessions(deps.kv, { role: "owner" }, now);
+  } catch (err) {
+    console.error("[dashboard] sign out everywhere failed", err instanceof Error ? err.message : "unknown error");
+    return "failed";
+  }
+  // Browser devices live where withPrincipal mints them (the owner tenant's deps); also sweep the
+  // legacy scope's prefix if it differs. Best effort: the cutoff already refuses every old cookie.
+  // (ownerTenantDeps falls back to `deps` when the owner record can't be read.)
+  let failed = 0;
+  const scopes: Deps[] = [];
+  try {
+    scopes.push(await ownerTenantDeps(deps));
+  } catch (err) {
+    failed++;
+    console.error("[dashboard] owner tenant unreadable during sign out everywhere", err instanceof Error ? err.message : "unknown error");
+  }
+  if (!scopes.some((d) => d.tenant.prefix === deps.tenant.prefix)) scopes.push(deps);
+  for (const scope of scopes) failed += (await endAllWebSessions(scope, { now })).failed;
+  const jar = await cookies();
+  jar.set(SESSION_COOKIE, "", clearedSessionCookieOptions());
+  if (jar.get(LEGACY_SESSION_COOKIE)) jar.delete(LEGACY_SESSION_COOKIE);
+  return failed > 0 ? "partial" : "done";
+}
+
+export type SignOutEverywhereResult = "done" | "partial" | "failed";

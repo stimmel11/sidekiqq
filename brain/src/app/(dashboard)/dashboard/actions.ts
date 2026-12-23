@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDeps } from "@/lib/deps";
-import { logout, requireOwnerSession } from "@/lib/dashboard/owner";
+import { logout, requireOwnerSession, signOutEverywhere } from "@/lib/dashboard/owner";
 import { disconnect, setCapability, startConnect } from "@/lib/connectors/manage";
 import { HttpError } from "@/lib/http";
 import { ownerTenantDeps } from "@/lib/tenancy";
@@ -140,4 +140,21 @@ export async function logoutAction(): Promise<void> {
   }
   await logout(deps);
   redirect("/login");
+}
+
+/**
+ * Account screen "Sign out everywhere": every signed-in browser (this one included) is signed out
+ * and its `web` device revoked; paired native devices keep working. Only an outcome code goes in
+ * the redirect.
+ */
+export async function signOutEverywhereAction(): Promise<void> {
+  await requireOwnerSession();
+  let result: Awaited<ReturnType<typeof signOutEverywhere>> = "failed";
+  try {
+    result = await signOutEverywhere(getDeps());
+  } catch (err) {
+    console.error("[dashboard] sign out everywhere failed", err instanceof Error ? err.message : "unknown error");
+  }
+  // "partial" (a browser device left unrevoked, logged) still signed this browser out.
+  redirect(result === "failed" ? "/dashboard/account?error=signout" : "/login");
 }

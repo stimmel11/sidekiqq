@@ -9,6 +9,7 @@ import { requireOwnerSession } from "@/lib/dashboard/owner";
 import type { TenantProfile } from "@/lib/profile";
 import { ownerTenantDeps } from "@/lib/tenancy";
 import { ProfileForm } from "./ProfileForm";
+import { SignOutEverywhereForm } from "./SignOutEverywhereForm";
 
 export const metadata: Metadata = { title: "Account" };
 export const dynamic = "force-dynamic";
@@ -40,6 +41,9 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
       ) : (
         <EmptyState title="Profile unavailable">The data store didn&apos;t respond. Reload in a minute.</EmptyState>
       )}
+      <Card title="Signed-in browsers" className="mb-8">
+        <SignOutEverywhereForm />
+      </Card>
     </>
   );
 }

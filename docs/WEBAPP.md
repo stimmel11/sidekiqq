@@ -32,7 +32,7 @@ served by the brain (same Next.js app, same origin), so it needs no new CORS rul
 | Hand-offs (call, join link) | yes, tap to open | §7 |
 | Connections | yes | Existing Connections screen |
 | Devices | yes | Pair native devices with a code; revoke (API done; button in the backlog) |
-| Account | yes | Name and time zone (done, owner); sign out everywhere, delete account (§3.6) after accounts |
+| Account | yes | Name and time zone (done, owner); sign out everywhere (done, owner); delete account (§3.6) after accounts |
 | Medallion, watch, glasses, car, Reachy start | no | Native (§9) |
 
 URLs stay where they are for now (`/login`, `/dashboard/*`) so slice 1 moves no routes. The
@@ -111,6 +111,8 @@ other than the owner signs in.
 | `g:devtok:<sha256(token)>` | `{ tenantId, deviceId }` | Device-token lookup (replaces the per-prefix `devtok`) |
 | `g:sess:<sha256(sessionId)>` | `{ v, role, tenantId, createdAt, idleExpiresAt, absoluteExpiresAt }`, TTL = idle expiry | Web sessions (§4.1); the browser's `web` device is found through the per-tenant session-device map |
 | `g:sess:revoked:<sha256(sessionId)>` | `"1"`, TTL > 90 days | A revoked session stays refused even if a racing slide rewrites its record (§4.1) |
+| `g:sess:index:<role>` | hash `sha256(sessionId)` → `absoluteExpiresAt` | "Sign out everywhere" finds every session to revoke (`owner` only until Google sign-in adds a per-tenant scope) |
+| `g:sess:cutoff:<role>` | ISO time, TTL > 90 days, never moves back | Sessions created at or before it are refused ("Sign out everywhere"), indexed or not |
 | `g:pair:<sha256(code)>` | `{ tenantId, label }`, TTL | Pairing code → tenant |
 | `g:invite:<sha256(code)>` | `{ createdAt, expiresAt, note }`, TTL, single use | Invite-only sign-up (§3.3) |
 | `g:oauth:<sha256(state)>` / `g:ticket:<sha256(ticket)>` | `{ tenantId, connectorId }`, TTL, single use | Unauthenticated OAuth legs (§3.4) |
@@ -210,7 +212,7 @@ sign-in within 5 minutes):
 1. Mark the tenant `status: "deleting"`; every principal for it is refused from now on.
 2. Revoke each connection at the provider (best effort, as disconnect does today).
 3. Delete the DEK from the tenant record (crypto-shred: anything missed is unreadable).
-4. Delete global index entries: `g:devtok` for each device, `g:sess`, `g:ident:*` (read the
+4. Delete global index entries: `g:devtok` for each device, `g:sess` (and the tenant's session index/cutoff), `g:ident:*` (read the
    connection's `accountId` before step 3, or let the takeover rule of A3-ii reclaim
    `g:ident:gmail:`/`g:ident:microsoft:` entries of a `deleting`/missing tenant), `g:push`,
    `g:fcm`. Live `g:pair` codes have no tenant → codes index and are left to expire: the pair
@@ -365,7 +367,7 @@ once (while the old stored token still exists), retires the old shared "Owner we
 legacy `phone`), so a device paired later under that name is never touched. Hand-offs to `web` go to the browser seen
 most recently (`resolveTarget`). The Devices screen tags "this browser". Limits until A3: the edge middleware only
 checks the signature, so a copied signed-out cookie still reaches the page shell before the Node check redirects it,
-and there is no "sign out everywhere" (rotating `SESSION_SECRET` still does that).
+and "sign out everywhere" arrived with A3 (Account screen, see §10).
 
 **Feeds:** web app slice 2 (device kind), accounts A3 (sessions).
 
@@ -820,7 +822,7 @@ Multi-tenant accounts (before any second customer):
   `s: sha256(sessionId)`; older entries fall back to the ended marker). The per-browser `web` device
   map is still keyed by the session id (`SessionInfo.nonce`) and lives as long as the 90-day cap.
   v1 cookies are refused: the owner signs in once more after deploy. No API changes. Not yet:
-  "Sign out everywhere" (needs a per-tenant session index), sweeping a `web` device as soon as its
+  sweeping a `web` device as soon as its
   session idles out (today: at the 90-day cap, or on sign-out/revoke).
   **A3 session-auth pair-code done 2026-12-22 (`crew/session-pair-code`):** `POST /api/devices/pair-code`
   accepts the dashboard session as well as the owner secret (`requireOwnerOrSessionTenant` in
@@ -832,8 +834,25 @@ Multi-tenant accounts (before any second customer):
   browser (`createPairCode` in `lib/dashboard/browser-api.ts`); the `createPairCodeAction` server
   action is gone. Codes stay 6 digits. `requireOwnerOrSession` now also accepts an `Origin` equal to
   `APP_URL` (as `requireSameOrigin` already did), so owner routes work behind a proxy too.
-  Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value and
-  readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
+  **A3 sign out everywhere done 2026-12-23 (`crew/sign-out-everywhere`):** Account screen
+  "Signed-in browsers" card (server action `signOutEverywhereAction`, owner session) →
+  `signOutEverywhere` (`lib/dashboard/owner.ts`): `revokeAllSessions` writes the cutoff
+  `g:sess:cutoff:owner` first (refuses every owner session created at or before it, including ones
+  issued before the index existed; never moves back; a failed write changes nothing and the screen
+  says so), then revokes each session in `g:sess:index:owner` (written best effort at sign-in,
+  pruned of entries past their cap, entry dropped on revoke); `endAllWebSessions`
+  (`lib/dashboard/web-device.ts`) then ends every browser in the tenant's `web-sessions` index
+  (ended markers), revokes its `web` device and push subscription, and any `web` device the index
+  missed, one device's error never stopping the rest; this browser's cookie is cleared and it goes
+  to `/login`. A browser that loaded its session before the cutoff and mints its device after
+  re-checks (`sessionSignedOutSince`: revoked marker or cutoff, fails closed) and gets no live
+  device. Paired native devices keep their tokens. The index is per role (one owner) rather than per
+  tenant until customer sessions exist; `revokeSessionHash` drops from the owner index only.
+  Accepted: a sign-in racing the click on an instance whose clock runs ahead of the one writing
+  the cutoff can survive (needs `OWNER_SECRET` and clock skew); an unreadable cutoff refuses every
+  sign-in until `g:sess:cutoff:owner` is deleted by hand. No API changes.
+  Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value,
+  the session index and cutoff become per tenant, and readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
   `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`).
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.

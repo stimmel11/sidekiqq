@@ -1,0 +1,1 @@
+- 2026-12-23: Accounts A3 sign out everywhere (`crew/sign-out-everywhere`): Account screen button signs out every browser (owner-session cutoff `g:sess:cutoff:owner` + session index `g:sess:index:owner`), revokes each browser's `web` device and push subscription; paired native devices keep working. No API changes. 1610 brain tests.

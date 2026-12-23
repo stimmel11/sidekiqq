@@ -16,6 +16,8 @@ import { globalKey } from "./keys";
  *
  *   g:sess:<sha256(sessionId)>          → { v, role, tenantId, createdAt, idleExpiresAt, absoluteExpiresAt }, TTL = idle expiry
  *   g:sess:revoked:<sha256(sessionId)>  → "1" for longer than any session can live
+ *   g:sess:index:owner                  → hash: sha256(sessionId) → absoluteExpiresAt (every owner session issued since this index existed)
+ *   g:sess:cutoff:owner                 → ISO time: owner sessions created at or before it are refused ("Sign out everywhere")
  *
  * The cookie (`v2.<sessionId>.<sig>`, lib/dashboard/session.ts) only names the session; this
  * record is the session. A session ends after SESSION_IDLE_SECONDS without use (each use slides
@@ -26,6 +28,12 @@ import { globalKey } from "./keys";
  * Revoking writes the revoked marker first, then deletes the record. Sliding re-writes the record,
  * so a slide racing a revoke could bring the record back; the marker (never re-written by a slide)
  * still refuses it. Every read checks both, and any store error refuses the session (fails closed).
+ *
+ * "Sign out everywhere" (`revokeAllSessions`) writes the cutoff first, then revokes every indexed
+ * session one by one. The cutoff alone already refuses every older session, including ones issued
+ * before the index existed or whose index write failed; the per-session revokes clean up records
+ * and make the refusal independent of the cutoff's TTL. The cutoff lives as long as a session can,
+ * so by the time it expires every session it covers has hit the 90-day cap.
  *
  * Sessions are owner-only (`role: "owner"`) until Google sign-in; `tenantId` is the owner tenant's
  * id when its record could be ensured at sign-in, else null. Readers must still resolve the tenant
@@ -62,6 +70,14 @@ function recordKey(id: string): string {
 function revokedKey(id: string): string {
   return globalKey("sess", "revoked", sessionHash(id));
 }
+/** Which sign-ins "sign out everywhere" covers. Owner-only until Google sign-in adds a per-tenant scope. */
+export type SessionScope = { role: "owner" };
+function indexKey(scope: SessionScope): string {
+  return globalKey("sess", "index", scope.role);
+}
+function cutoffKey(scope: SessionScope): string {
+  return globalKey("sess", "cutoff", scope.role);
+}
 function secondsUntil(t: number, now: Date): number {
   return Math.max(60, Math.ceil((t - now.getTime()) / 1000) + 60);
 }
@@ -87,7 +103,25 @@ export async function issueSession(
   };
   const created = await kv.set(recordKey(id), JSON.stringify(record), { nx: true, exSeconds: secondsUntil(idle.getTime(), now) });
   if (!created) throw new Error("session id collision");
+  await indexSession(kv, { role: record.role }, sessionHash(id), absolute, now);
   return { value, session: toLoaded(id, record) };
+}
+
+/**
+ * Best effort: a session the index misses is still refused by the cutoff. Drops entries past their
+ * absolute expiry while it is there, so the index stays as small as the live sign-ins.
+ */
+async function indexSession(kv: KV, scope: SessionScope, hash: string, absolute: Date, now: Date): Promise<void> {
+  try {
+    await kv.hset(indexKey(scope), hash, absolute.toISOString());
+    const all = await kv.hgetall(indexKey(scope));
+    for (const [h, exp] of Object.entries(all)) {
+      const t = Date.parse(exp);
+      if (h !== hash && (Number.isNaN(t) || t <= now.getTime())) await kv.hdel(indexKey(scope), h);
+    }
+  } catch (err) {
+    console.error("[session] index write failed", err instanceof Error ? err.message : "unknown error");
+  }
 }
 
 function toLoaded(id: string, r: SessionRecord): LoadedSession {
@@ -110,6 +144,13 @@ export async function loadSession(kv: KV, value: string | null | undefined, secr
     if (!parsed.success) return null;
     record = parsed.data;
     if ((await kv.get(revokedKey(id))) !== null) return null;
+    const cutoff = await kv.get(cutoffKey({ role: record.role }));
+    if (cutoff !== null) {
+      const c = Date.parse(cutoff);
+      // An unreadable cutoff refuses everything (fails closed). Every new sign-in is refused too, so
+      // recovery is by hand: delete g:sess:cutoff:owner (it also expires after the 90-day cap).
+      if (Number.isNaN(c) || Date.parse(record.createdAt) <= c) return null;
+    }
   } catch {
     return null;
   }
@@ -145,6 +186,64 @@ export async function revokeSessionHash(kv: KV, hash: string): Promise<void> {
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("invalid session hash");
   await kv.set(globalKey("sess", "revoked", hash), "1", { exSeconds: SESSION_MAX_SECONDS + 60 });
   await kv.del(globalKey("sess", hash));
+  try {
+    // Sessions are owner-only; Google sign-in must drop the entry from the session's own scope instead.
+    await kv.hdel(indexKey({ role: "owner" }), hash);
+  } catch {
+    // The entry is harmless: revoking a revoked session again is a no-op, and it ages out at its cap.
+  }
+}
+
+/**
+ * For a request that loaded its session before a sign-out landed (a browser minting its `web`
+ * device): true when that session has since been revoked or is covered by its scope's cutoff.
+ * A missing record counts only once a cutoff exists. Fails closed: a store error returns true.
+ */
+export async function sessionSignedOutSince(kv: KV, id: string): Promise<boolean> {
+  try {
+    if ((await kv.get(revokedKey(id))) !== null) return true;
+    const cutoff = await kv.get(cutoffKey({ role: "owner" }));
+    if (cutoff === null) return false;
+    const c = Date.parse(cutoff);
+    const raw = await kv.get(recordKey(id));
+    const parsed = raw ? RecordSchema.safeParse(JSON.parse(raw)) : null;
+    if (!parsed?.success || Number.isNaN(c)) return true;
+    return Date.parse(parsed.data.createdAt) <= c;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * "Sign out everywhere": refuse every session in `scope` created up to `now`, then revoke each
+ * indexed one. Throws only if the cutoff can't be written (then nothing was signed out). Returns
+ * how many indexed sessions were revoked; one that fails to revoke is still refused by the cutoff.
+ */
+export async function revokeAllSessions(kv: KV, scope: SessionScope, now: Date): Promise<number> {
+  // Never move the cutoff backwards (two runs on instances with skewed clocks). A corrupt value is replaced.
+  const previous = Date.parse((await kv.get(cutoffKey(scope))) ?? "");
+  const cutoff = Number.isNaN(previous) ? now.getTime() : Math.max(previous, now.getTime());
+  await kv.set(cutoffKey(scope), new Date(cutoff).toISOString(), { exSeconds: SESSION_MAX_SECONDS + Math.ceil(CLOCK_SKEW_MS / 1000) + 60 });
+  let index: Record<string, string> = {};
+  try {
+    index = await kv.hgetall(indexKey(scope));
+  } catch (err) {
+    console.error("[session] index unreadable during sign-out everywhere", err instanceof Error ? err.message : "unknown error");
+  }
+  let revoked = 0;
+  for (const hash of Object.keys(index)) {
+    try {
+      if (/^[0-9a-f]{64}$/.test(hash)) {
+        await revokeSessionHash(kv, hash);
+        revoked++;
+      } else {
+        await kv.hdel(indexKey(scope), hash);
+      }
+    } catch (err) {
+      console.error("[session] revoke failed during sign-out everywhere", err instanceof Error ? err.message : "unknown error");
+    }
+  }
+  return revoked;
 }
 
 /** End the session a cookie names (signature checked; a missing record is fine). True if the cookie named one. */
