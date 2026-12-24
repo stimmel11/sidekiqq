@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDeps } from "@/lib/deps";
-import { logout, requireOwnerSession, signOutEverywhere } from "@/lib/dashboard/owner";
+import { currentSession, logout, requireOwnerSession, signOutEverywhere } from "@/lib/dashboard/owner";
+import { SIGNIN_COOKIE, signInCookieOptions, startGoogleSignIn, unlinkGoogleSignIn } from "@/lib/dashboard/google-signin";
 import { disconnect, setCapability, startConnect } from "@/lib/connectors/manage";
 import { HttpError } from "@/lib/http";
 import { ownerTenantDeps } from "@/lib/tenancy";
@@ -157,4 +159,41 @@ export async function signOutEverywhereAction(): Promise<void> {
   }
   // "partial" (a browser device left unrevoked, logged) still signed this browser out.
   redirect(result === "failed" ? "/dashboard/account?error=signout" : "/login");
+}
+
+// ------------------------------------------------------------------------- Google sign-in
+
+/**
+ * Account screen "Link Google account" (lib/dashboard/google-signin.ts): starts a `link` flow for
+ * this signed-in owner session and sends the browser to Google. Only outcome codes come back.
+ */
+export async function linkGoogleSignInAction(): Promise<void> {
+  await requireOwnerSession();
+  const session = await currentSession();
+  if (!session) redirect("/login");
+  const h = await headers();
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
+  let result: Awaited<ReturnType<typeof startGoogleSignIn>>;
+  try {
+    result = await startGoogleSignIn(getDeps(), { purpose: "link", session, ip });
+  } catch (err) {
+    console.error("[dashboard] google link start failed", err instanceof Error ? err.message : "unknown error");
+    result = { ok: false, error: "failed" };
+  }
+  if (!result.ok) redirect(`${ACCOUNT}?error=google_${result.error}`);
+  (await cookies()).set(SIGNIN_COOKIE, result.browser, signInCookieOptions());
+  redirect(result.url);
+}
+
+/** Account screen "Remove Google sign-in". Signed-in browsers stay signed in. */
+export async function unlinkGoogleSignInAction(): Promise<void> {
+  await requireOwnerSession();
+  let result: Awaited<ReturnType<typeof unlinkGoogleSignIn>> = "failed";
+  try {
+    result = await unlinkGoogleSignIn(getDeps());
+  } catch (err) {
+    console.error("[dashboard] google unlink failed", err instanceof Error ? err.message : "unknown error");
+  }
+  revalidatePath(ACCOUNT);
+  redirect(result === "failed" ? `${ACCOUNT}?error=google_unlink` : `${ACCOUNT}?done=${result === "none" ? "google_unlinked_none" : "google_unlinked"}`);
 }

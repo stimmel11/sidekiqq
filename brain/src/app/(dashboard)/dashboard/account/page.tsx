@@ -10,6 +10,8 @@ import type { TenantProfile } from "@/lib/profile";
 import { ownerTenantDeps } from "@/lib/tenancy";
 import { ProfileForm } from "./ProfileForm";
 import { SignOutEverywhereForm } from "./SignOutEverywhereForm";
+import { GoogleSignInCard } from "./GoogleSignInCard";
+import { googleSignInEnabled, linkedGoogleSignIn } from "@/lib/dashboard/google-signin";
 
 export const metadata: Metadata = { title: "Account" };
 export const dynamic = "force-dynamic";
@@ -24,6 +26,13 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
     profile = await (await ownerTenantDeps(getDeps())).profile.get();
   } catch (err) {
     console.error("[account] profile unreadable", (err as Error)?.message);
+  }
+
+  let googleLinked: Awaited<ReturnType<typeof linkedGoogleSignIn>> = "unreadable";
+  try {
+    googleLinked = await linkedGoogleSignIn(getDeps());
+  } catch (err) {
+    console.error("[account] google sign-in link unreadable", (err as Error)?.message);
   }
 
   return (
@@ -41,6 +50,9 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
       ) : (
         <EmptyState title="Profile unavailable">The data store didn&apos;t respond. Reload in a minute.</EmptyState>
       )}
+      <Card title="Sign in with Google" className="mb-8">
+        <GoogleSignInCard enabled={googleSignInEnabled()} linked={googleLinked} />
+      </Card>
       <Card title="Signed-in browsers" className="mb-8">
         <SignOutEverywhereForm />
       </Card>

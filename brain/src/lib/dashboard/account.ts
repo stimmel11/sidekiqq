@@ -10,12 +10,24 @@ import { normalizeProfileName, normalizeTimeZone, ProfileInputError, type Profil
 const DONE: Record<string, string> = {
   saved: "Profile saved. SideKiqq uses it from your next request.",
   unchanged: "Nothing changed.",
+  google_linked: "Google sign-in linked. You can now sign in with that Google account.",
+  google_unlinked: "Google sign-in removed. Signed-in browsers stay signed in.",
+  google_unlinked_none: "No Google account was linked.",
 };
 const ERRORS: Record<string, string> = {
   name: "Use 1–60 letters, spaces or . , ' ’ - for your name.",
   timezone: "Pick a time zone from the list.",
   save: "Couldn't save your profile. Reload and try again.",
   signout: "Couldn't sign out everywhere. Nothing changed; try again in a minute.",
+  google_taken: "That Google account is already linked to another SideKiqq account.",
+  google_failed: "Couldn't link Google sign-in. Try again in a minute.",
+  google_cancelled: "Google sign-in was cancelled. Nothing changed.",
+  google_expired: "That Google sign-in took too long or was already used. Try again.",
+  google_invalid: "That Google sign-in didn't start in this browser. Try again.",
+  google_session: "Your session ended before Google answered. Sign in and try again.",
+  google_disabled: "Google sign-in is turned off on the server (GOOGLE_SIGNIN).",
+  google_rate_limited: "Too many Google sign-in attempts. Wait 15 minutes and try again.",
+  google_unlink: "Couldn't remove Google sign-in. Nothing changed; try again in a minute.",
 };
 
 export function accountNotice(q: { done?: string; error?: string }): { tone: "success" | "danger"; text: string } | null {
