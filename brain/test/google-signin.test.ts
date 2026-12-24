@@ -17,6 +17,7 @@ import {
 import { accountNotice } from "@/lib/dashboard/account";
 import { bouncePage } from "@/lib/dashboard/bounce";
 import { SESSION_COOKIE } from "@/lib/dashboard/session";
+import { endWebSession } from "@/lib/dashboard/web-device";
 import { accountIdFor } from "@/lib/platform/connected-accounts";
 import { globalKey } from "@/lib/platform/keys";
 import { issueSession, liveSessionByHash, loadSession, revokeAllSessions, revokeSessionId, sessionHash, type LoadedSession } from "@/lib/platform/sessions";
@@ -172,6 +173,12 @@ describe("start", () => {
     process.env.GOOGLE_SIGNIN_REDIRECT_URI = "https://other.example.com/auth/google/callback";
     const { url, state } = await begin(deps, { purpose: "signin", next: "//evil.example.com/x", ip: "1" });
     expect(url.searchParams.get("redirect_uri")).toBe("https://other.example.com/auth/google/callback");
+    expect(JSON.parse((await deps.kv.get(globalKey("signin", sha256(state))))!).next).toBe("/dashboard");
+  });
+
+  it("a next too long to keep falls back to the dashboard instead of failing", async () => {
+    const { deps } = await setup();
+    const { state } = await begin(deps, { purpose: "signin", next: `/dashboard/drafts?q=${"a".repeat(600)}`, ip: "1" });
     expect(JSON.parse((await deps.kv.get(globalKey("signin", sha256(state))))!).next).toBe("/dashboard");
   });
 
@@ -346,6 +353,41 @@ describe("linking rules", () => {
     await revokeAllSessions(d2.kv, { role: "owner" }, d2.clock());
     expect(await completeGoogleSignIn(d2, { query: q({ state: g.state, code: "c" }), browser: g.browser }, exchangeFor(idToken(d2, g.nonce)))).toMatchObject({ code: "session" });
     expect(await new SignInIdentityIndex(d2.kv).lookup(accountIdFor("1100001"))).toBeNull();
+  });
+
+  it("a browser signed out or revoked on the Devices screen (ended marker) before Google answers can't link", async () => {
+    const { deps, session } = await setup();
+    const f = await begin(deps, { purpose: "link", session, ip: "1" });
+    await endWebSession(deps, session, { now: deps.clock() });
+    // The record itself is still live: only the ended marker says no.
+    await deps.kv.del(globalKey("sess", "revoked", sessionHash(session.nonce)));
+    expect(await liveSessionByHash(deps.kv, sessionHash(session.nonce), deps.clock())).not.toBeNull();
+    expect(await completeGoogleSignIn(deps, { query: q({ state: f.state, code: "c" }), browser: f.browser }, exchangeFor(idToken(deps, f.nonce)))).toMatchObject({ code: "session" });
+    expect(await new SignInIdentityIndex(deps.kv).lookup(accountIdFor("1100001"))).toBeNull();
+  });
+
+  it("a concurrent link that rewrote the record wins; this one releases its claim", async () => {
+    const { deps, ownerId, session } = await setup();
+    const f = await begin(deps, { purpose: "link", session, ip: "1" });
+    const links = new SignInLinkStore(deps.kv, deps.tenant.prefix);
+    const realSet = deps.kv.set.bind(deps.kv);
+    vi.spyOn(deps.kv, "set").mockImplementation(async (k, v, o) => {
+      const r = await realSet(k, v, o);
+      if (k.endsWith(":settings:signin:google")) await realSet(k, JSON.stringify({ accountId: accountIdFor("4400004"), email: "other@example.com", linkedAt: deps.clock().toISOString() }));
+      return r;
+    });
+    expect(await completeGoogleSignIn(deps, { query: q({ state: f.state, code: "c" }), browser: f.browser }, exchangeFor(idToken(deps, f.nonce)))).toMatchObject({ code: "failed" });
+    expect(await new SignInIdentityIndex(deps.kv).lookup(accountIdFor("1100001"))).toBeNull();
+    expect((await links.get())?.accountId).toBe(accountIdFor("4400004"));
+    expect(ownerId).toBeTruthy();
+  });
+
+  it("a non-active owner tenant record can't sign in", async () => {
+    const { deps, ownerId, session } = await setup();
+    await linkOwner(deps, session);
+    const key = globalKey("tenant", ownerId);
+    await deps.kv.set(key, JSON.stringify({ ...JSON.parse((await deps.kv.get(key))!), status: "deleting" }));
+    expect(await signIn(deps)).toMatchObject({ code: "failed" });
   });
 
   it("a Google account another tenant holds is taken; nothing is written", async () => {

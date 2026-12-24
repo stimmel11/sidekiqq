@@ -10,6 +10,7 @@ import { consumeSignInState, issueSignInState, SIGNIN_STATE_TTL_SECONDS, type Si
 import { ownerTenantDeps } from "../tenancy";
 import { DASHBOARD_PREFIX, LOGIN_PATH, safeNextPath } from "./guard";
 import { sessionSecretFromEnv } from "./session";
+import { isSessionEndedByMarker, sessionEndedMarker } from "./web-device";
 
 /**
  * "Sign in with Google" (docs/WEBAPP.md §3.3; accounts A3, Google sign-in slice 1: the owner).
@@ -42,6 +43,7 @@ export const SIGNIN_COOKIE = "__Host-skq_signin";
 export const SIGNIN_SCOPES = ["openid", "email", "profile"] as const;
 export const SIGNIN_START_MAX = 20;
 export const SIGNIN_START_WINDOW_SECONDS = 15 * 60;
+const MAX_NEXT_LENGTH = 512; // signin-states.ts
 const AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 
 export function signInCookieOptions() {
@@ -87,12 +89,14 @@ export async function startGoogleSignIn(
     const attempts = await deps.kv.incrWithTtl(globalKey("rl", "signin", sha256(opts.ip || "unknown")), SIGNIN_START_WINDOW_SECONDS);
     if (attempts > SIGNIN_START_MAX) return { ok: false, error: "rate_limited" };
     let session: string | null = null;
+    let ended: string | null = null;
     let tenantId: string | null = null;
     if (opts.purpose === "link") {
       if (opts.session.role !== "owner") return { ok: false, error: "failed" };
       tenantId = await deps.tenants.ownerTenantId();
       if (!tenantId) return { ok: false, error: "failed" };
       session = sessionHash(opts.session.nonce);
+      ended = sessionEndedMarker(opts.session);
     }
     const browser = randomToken(32);
     const nonce = randomToken(32);
@@ -102,8 +106,9 @@ export async function startGoogleSignIn(
       nonce,
       verifier: pkce.verifier,
       browser: sha256(browser),
-      next: opts.purpose === "signin" ? safeNextPath(opts.next) : DASHBOARD_PREFIX,
+      next: opts.purpose === "signin" ? shortNext(opts.next) : DASHBOARD_PREFIX,
       session,
+      ended,
       tenantId,
       createdAt: deps.clock().toISOString(),
     };
@@ -123,6 +128,12 @@ export async function startGoogleSignIn(
     console.error("[signin] start failed", err instanceof Error ? err.message : "unknown error");
     return { ok: false, error: "failed" };
   }
+}
+
+/** `safeNextPath`, or the dashboard when the path is too long to keep in the state. */
+function shortNext(raw: string | null): string {
+  const next = safeNextPath(raw);
+  return next.length <= MAX_NEXT_LENGTH ? next : DASHBOARD_PREFIX;
 }
 
 // ------------------------------------------------------------------------------ ID token
@@ -212,9 +223,12 @@ export async function completeGoogleSignIn(
     const index = new SignInIdentityIndex(deps.kv, () => now.getTime());
 
     if (record.purpose === "link") {
-      if (!ownerId || record.tenantId !== ownerId || !record.session) return fail(purpose, "failed");
+      if (!ownerId || record.tenantId !== ownerId || !record.session || !record.ended) return fail(purpose, "failed");
+      // The same checks requireOwnerSession makes, by hash: record live (not revoked, not cut off)
+      // and this browser not signed out / its `web` device not revoked (ended marker; `deps` is the
+      // scope requireOwnerSession checks it in).
       const live = await liveSessionByHash(deps.kv, record.session, now);
-      if (!live || live.role !== "owner") return fail(purpose, "session");
+      if (!live || live.role !== "owner" || (await isSessionEndedByMarker(deps, record.ended))) return fail(purpose, "session");
       const owner = await ownerTenantDeps(deps);
       if (owner.tenant.id !== ownerId) return fail(purpose, "failed");
       const links = new SignInLinkStore(deps.kv, owner.tenant.prefix);
@@ -227,6 +241,13 @@ export async function completeGoogleSignIn(
       } catch (err) {
         if (claim === "claimed") await index.release(accountId, ownerId).catch(() => undefined);
         throw err;
+      }
+      // A concurrent link or unlink may have rewritten the record since: if it no longer names this
+      // account, let go of our claim so no orphan entry is left behind.
+      const after = await links.get().catch(() => null);
+      if (!after || after.accountId !== accountId) {
+        if (claim === "claimed") await index.release(accountId, ownerId).catch(() => undefined);
+        return fail(purpose, "failed");
       }
       if (previous && previous.accountId !== accountId) {
         await index.release(previous.accountId, ownerId).catch((err: unknown) => {

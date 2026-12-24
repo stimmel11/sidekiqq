@@ -6,11 +6,12 @@ import { globalKey, isTenantId } from "./keys";
 /**
  * Single-use Google sign-in states (docs/WEBAPP.md §3.3).
  *
- *   g:signin:<sha256(state)> → { purpose, nonce, verifier, browser, next, session, tenantId, createdAt }, TTL 10 min
+ *   g:signin:<sha256(state)> → { purpose, nonce, verifier, browser, next, session, ended, tenantId, createdAt }, TTL 10 min
  *
  * `browser` is sha256 of a random value also set in this browser's `__Host-skq_signin` cookie, so
  * only the browser that started the flow can finish it (login CSRF). `session` (linking only) is
- * the `sessionHash` of the signed-in session that started it; `tenantId` is that session's tenant.
+ * the `sessionHash` of the signed-in session that started it, `ended` its ended-marker handle;
+ * `tenantId` is the owner tenant.
  * GETDEL: a state is consumed by the first callback that names it, whatever the outcome.
  */
 
@@ -24,6 +25,8 @@ const StateSchema = z.object({
   browser: z.string().regex(HASH),
   next: z.string().max(512),
   session: z.string().regex(HASH).nullable(),
+  /** Linking only: the session's ended-marker handle (`sessionEndedMarker`), checked at the callback. */
+  ended: z.string().regex(HASH).nullable(),
   tenantId: z.string().refine(isTenantId).nullable(),
   createdAt: z.iso.datetime(),
 });

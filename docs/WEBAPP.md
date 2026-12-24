@@ -105,7 +105,8 @@ other than the owner signs in.
 |---|---|---|
 | `g:tenant:<tenantId>` | `{ id, prefix, createdAt, status, role, plan, dek }` | Tenant record (`dek` wrapped, §3.5) |
 | `g:owner` | owner `tenantId` (SET NX, once) | Finds the owner tenant (`OWNER_SECRET`, legacy device tokens) |
-| `g:ident:google:<sha256(sub)>` | `tenantId` | Sign-in lookup (Google `sub`, never email: emails change) |
+| `g:ident:google:<sha256(sub)>` | `{ tenantId, at }` | Sign-in lookup (Google `sub`, never email: emails change); the tenant's own copy is `<prefix>:settings:signin:google` |
+| `g:signin:<sha256(state)>` | sign-in state | Google sign-in: single use, 10 min, bound to the browser |
 | `g:ident:gmail:<sha256(sub)>` | `tenantId` | One connected Google mailbox per tenant (§3.4) |
 | `g:ident:microsoft:<sha256(id)>` | `tenantId` | One connected Microsoft (Outlook) mailbox per tenant (Graph `/me` `id`, §3.4) |
 | `g:devtok:<sha256(token)>` | `{ tenantId, deviceId }` | Device-token lookup (replaces the per-prefix `devtok`) |
@@ -119,7 +120,7 @@ other than the owner signs in.
 | `g:push:<sha256(endpoint)>` / `g:fcm:<sha256(token)>` | `{ tenantId, deviceId }` | One push target belongs to one device in one tenant (§5) |
 | `g:tenants` | hash of tenantId → `{ prefix, googleConnected }` | Cron fan-out (§3.8) |
 | `g:connreq` | hash of request id → request text + `sha256(tenantId)` + `fromOwner` | Platform connector-request queue (§3.3) |
-| `g:rl:*` | counters | Per-IP limits (login, pairing) |
+| `g:rl:*` | counters | Per-IP limits (login, pairing, Google sign-in starts) |
 
   The tenant record lists its own prefix, so a tenant can be moved by changing one field.
   (`g:` and `t:` here are short for `${REDIS_PREFIX}:g:` and `${REDIS_PREFIX}:t:`.)
@@ -161,7 +162,7 @@ Rules that keep the legacy prefix safe:
   connecting Google on the Connections screen still asks for those scopes with its own consent.
   (Same Google Cloud project is fine. Restricted Gmail scopes still need verification past 100
   test users: the existing `[needs-human]` item.)
-- Routes: `GET /auth/google/start` → Google → `GET /auth/google/callback`. The callback verifies
+- Routes: a server action on the login page (or the Account screen, to link) → Google → `GET /auth/google/callback` (built in Google sign-in slice 1; see §10). The callback verifies
   the ID token (issuer, audience, expiry, nonce, `email_verified`), looks up `g:ident:google:…`,
   and either signs in or creates a tenant.
 - **Sign-up is invite-only at first** (`SIGNUP_MODE=invite|open`, default `invite`): a new identity
@@ -851,6 +852,33 @@ Multi-tenant accounts (before any second customer):
   Accepted: a sign-in racing the click on an instance whose clock runs ahead of the one writing
   the cutoff can survive (needs `OWNER_SECRET` and clock skew); an unreadable cutoff refuses every
   sign-in until `g:sess:cutoff:owner` is deleted by hand. No API changes.
+  **A3 Google sign-in slice 1 (owner) done 2026-12-24 (`crew/google-signin-owner`):**
+  `lib/dashboard/google-signin.ts`, off unless `GOOGLE_SIGNIN=on` (the owner adds
+  `${APP_URL}/auth/google/callback`, or `GOOGLE_SIGNIN_REDIRECT_URI`, to the OAuth client first).
+  Its own OIDC flow: `openid email profile`, PKCE S256, `state`, `nonce`, `prompt=select_account`;
+  no Gmail access. Starts are server actions (login page "Sign in with Google"; Account screen
+  "Link Google account", owner session), limited per IP (`g:rl:signin`, 20 per 15 min). The state
+  `g:signin:<sha256(state)>` (GETDEL, 10 min, `lib/platform/signin-states.ts`) holds the nonce, PKCE
+  verifier, sha256 of the `__Host-skq_signin` binding cookie (SameSite=Lax, so it survives Google's
+  cross-site redirect; a callback from any other browser is `invalid`), and for linking the session's
+  `sessionHash` and ended-marker handle. The callback consumes the state first, exchanges the code,
+  checks the ID token (iss, aud/azp, exp, iat, nonce, `email_verified`; no signature check, it came
+  from the token endpoint, OIDC Core §3.1.3.7). Link: the starting session must still be live
+  (`liveSessionByHash`: record, revoked marker, cutoff) and not ended (marker), then
+  `g:ident:google:<sha256(sub)>` is claimed for the owner tenant (`lib/platform/signin-identities.ts`;
+  another tenant's entry → `taken`) and `<prefix>:settings:signin:google` → `{ accountId, email,
+  linkedAt }` written; a different previous account is released; a concurrent rewrite of the record
+  makes this link release its claim. Sign-in: both the global entry (owner tenant) and the tenant
+  record must name the account, the owner tenant must be active, then an ordinary v2 owner session is
+  issued. Any other Google account is `not_linked` (customer sign-up comes next). Unlink deletes the
+  global entry first. The session cookie stays SameSite=Strict, so the callback answers with a small
+  same-origin page (meta refresh, no-referrer, CSP `default-src 'none'`) instead of a 303: the
+  navigation it starts is same-site and carries the new cookie. Outcomes are fixed codes on `/login`
+  or `/dashboard/account`. Accepted: the Strict cookie isn't sent to the callback, so a Google sign-in
+  over a still-live session doesn't revoke the old one (it ages out); a second flow in another tab
+  overwrites the binding cookie (the first tab gets `invalid`); "Sign out everywhere" doesn't unlink
+  Google (remove it on the Account screen). Unverified in a real browser: the Strict cookie on the
+  meta-refresh navigation, and Google from an iOS Home Screen app (§3.3).
   Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value,
   the session index and cutoff become per tenant, and readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
   `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`).

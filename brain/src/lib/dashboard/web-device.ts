@@ -363,6 +363,25 @@ export async function endAllWebSessions(deps: Deps, opts: { now?: Date } = {}): 
   return { revoked: done.size, failed };
 }
 
+/**
+ * The ended-marker handle for a session: safe to store (it can't be turned back into a cookie),
+ * for a later request that can't carry the cookie (Google sign-in linking) to check
+ * `isSessionEndedByMarker`.
+ */
+export function sessionEndedMarker(session: SessionInfo): string {
+  return nonceHash(session.nonce);
+}
+
+/** `isSessionEnded` by `sessionEndedMarker`. Fails closed (true) on a store error or a malformed handle. */
+export async function isSessionEndedByMarker(deps: Deps, marker: string): Promise<boolean> {
+  if (!/^[0-9a-f]{64}$/.test(marker)) return true;
+  try {
+    return (await deps.kv.get(endedKey(deps, marker))) !== null;
+  } catch {
+    return true;
+  }
+}
+
 /** True when this browser signed out; fails closed (true) if the store errors. */
 export async function isSessionEnded(deps: Deps, session: SessionInfo): Promise<boolean> {
   try {
