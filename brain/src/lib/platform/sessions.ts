@@ -176,6 +176,39 @@ export async function loadSession(kv: KV, value: string | null | undefined, secr
   return toLoaded(id, record);
 }
 
+/**
+ * Whether the session with this `sessionHash` is still live: record present and well formed,
+ * within both expiries, not revoked, not covered by its scope's cutoff. Read-only (never slides).
+ * For a request that can't carry the cookie but was started by that session (Google sign-in
+ * linking: Google's redirect is cross-site, so the SameSite=Strict cookie isn't sent). Returns
+ * the record's role and tenant, or null. Never throws: a store error is null (fails closed).
+ */
+export async function liveSessionByHash(kv: KV, hash: string, now: Date): Promise<{ role: SessionRecord["role"]; tenantId: string | null } | null> {
+  if (!/^[0-9a-f]{64}$/.test(hash)) return null;
+  try {
+    const raw = await kv.get(globalKey("sess", hash));
+    if (!raw) return null;
+    const parsed = RecordSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    const record = parsed.data;
+    if ((await kv.get(globalKey("sess", "revoked", hash))) !== null) return null;
+    const cutoff = await kv.get(cutoffKey({ role: record.role }));
+    if (cutoff !== null) {
+      const c = Date.parse(cutoff);
+      if (Number.isNaN(c) || Date.parse(record.createdAt) <= c) return null;
+    }
+    const t = now.getTime();
+    const idle = Date.parse(record.idleExpiresAt);
+    const absolute = Date.parse(record.absoluteExpiresAt);
+    const created = Date.parse(record.createdAt);
+    if (t >= idle || t >= absolute) return null;
+    if (absolute - created > SESSION_MAX_SECONDS * 1000 || idle > absolute || created - t > CLOCK_SKEW_MS || idle - t > SESSION_IDLE_SECONDS * 1000 + CLOCK_SKEW_MS) return null;
+    return { role: record.role, tenantId: record.tenantId };
+  } catch {
+    return null;
+  }
+}
+
 /** End one session by id (sign-out). The marker goes first. */
 export async function revokeSessionId(kv: KV, id: string): Promise<void> {
   await revokeSessionHash(kv, sessionHash(id));

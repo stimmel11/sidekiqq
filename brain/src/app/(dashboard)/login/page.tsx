@@ -2,13 +2,19 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { safeNextPath } from "@/lib/dashboard/guard";
 import { hasOwnerSession } from "@/lib/dashboard/owner";
+import { googleSignInEnabled, loginNotice } from "@/lib/dashboard/google-signin";
+import { buttonClass } from "@/components/ui/Button";
+import { googleSignInAction } from "./actions";
 import { LoginForm } from "./LoginForm";
 
 export const metadata: Metadata = { title: "Sign in" };
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  const next = safeNextPath((await searchParams).next);
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
+  const q = await searchParams;
+  const next = safeNextPath(q.next);
+  const notice = loginNotice(q.error);
+  const google = googleSignInEnabled();
   if (await hasOwnerSession()) redirect(next);
   return (
     <main className="grid min-h-dvh bg-bg text-text md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
@@ -32,7 +38,21 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </span>
           <h1 className="font-heading text-h1">Sign in</h1>
           <p className="mb-6 mt-1 text-body text-text-muted">This dashboard has one owner.</p>
+          {notice && (
+            <p role="alert" className="mb-4 text-small font-medium text-danger-ink">
+              {notice}
+            </p>
+          )}
           <LoginForm next={next} />
+          {google && (
+            <form action={googleSignInAction} className="mt-4">
+              <input type="hidden" name="next" value={next} />
+              <button type="submit" className={buttonClass("secondary", "md", "w-full")}>
+                Sign in with Google
+              </button>
+              <p className="mt-2 text-small text-text-muted">Works once you&apos;ve linked a Google account on the Account screen.</p>
+            </form>
+          )}
         </div>
       </section>
     </main>
