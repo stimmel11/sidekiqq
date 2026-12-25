@@ -1,0 +1,1 @@
+- 2026-12-25: Accounts A3 customer sessions slice 1 (`crew/customer-sessions`): v2 session records accept `role: "customer"` with a required tenant id, per-tenant session index and "sign out everywhere" cutoff, and every existing session reader accepts owner sessions only; nothing issues customer sessions yet. No API changes. 1684 brain tests.

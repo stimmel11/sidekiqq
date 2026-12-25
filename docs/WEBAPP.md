@@ -879,6 +879,20 @@ Multi-tenant accounts (before any second customer):
   overwrites the binding cookie (the first tab gets `invalid`); "Sign out everywhere" doesn't unlink
   Google (remove it on the Account screen). Unverified in a real browser: the Strict cookie on the
   meta-refresh navigation, and Google from an iOS Home Screen app (§3.3).
+  **A3 customer sessions slice 1 done 2026-12-25 (`crew/customer-sessions`):** `lib/platform/sessions.ts`
+  records are a union on `role`: `owner` (tenant id nullable, as before) or `customer` (tenant id
+  required and a valid `t_…` id, checked before anything is written and again on every read).
+  `SessionScope` is `{ role: "owner" }` or `{ role: "customer", tenantId }`; the index and cutoff
+  are `g:sess:index:customer:<tenantId>` / `g:sess:cutoff:customer:<tenantId>` (owner keys
+  unchanged), so a tenant's "sign out everywhere" and an unreadable cutoff only touch that tenant.
+  `revokeSessionHash` reads the record first to drop the entry from its own index (falling back to
+  the index being swept, else the owner's); `sessionSignedOutSince` takes the loaded session's scope
+  and treats a record naming another scope as signed out. `isOwnerSession` gates every existing
+  reader: `currentSession`/`hasOwnerSession` (pages, server actions), `requireOwnerOrSession` and
+  `requireOwnerOrSessionTenant` (owner routes), `authenticatePrincipal` (before any `web` device is
+  minted) and Google linking. Nothing issues a customer session yet. For the reader slice: the owner
+  tenant's id is a `t_…` id too, so resolving a customer session must load the tenant record and
+  require `role: "customer"` and `status: "active"`. No API changes.
   Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value,
   the session index and cutoff become per tenant, and readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
   `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`).

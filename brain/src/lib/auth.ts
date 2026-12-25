@@ -5,7 +5,7 @@ import { safeEqual } from "./crypto";
 import { bearerToken, errorResponse, HttpError } from "./http";
 import type { DeviceRecord } from "./models";
 import { SESSION_COOKIE, sessionSecretFromEnv } from "./dashboard/session";
-import { loadSession } from "./platform/sessions";
+import { isOwnerSession, loadSession } from "./platform/sessions";
 import { SessionEndedError, sessionNotEnded, sessionWebDevice } from "./dashboard/web-device";
 import { ownerTenantDeps, resolveDeviceToken, type ResolvedDevice } from "./tenancy";
 
@@ -73,7 +73,8 @@ export async function requireOwnerOrSession(req: Request, env: Record<string, st
   } catch {
     session = null; // No data store: no session can be checked.
   }
-  if (!session || !(await sessionNotEnded(getDeps, session))) {
+  // Owner routes: a customer session (accounts A3) is never enough.
+  if (!isOwnerSession(session) || !(await sessionNotEnded(getDeps, session))) {
     throw new HttpError(401, "Owner authentication required", "unauthorized");
   }
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -162,8 +163,9 @@ export async function authenticatePrincipal(
   if (!value) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
   requireSameOrigin(req);
   const session = await loadSession(deps.kv, value, sessionSecretFromEnv(opts.env ?? process.env), deps.clock());
-  if (!session) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
-  // Dashboard sessions are owner-only until Google sign-in (A3).
+  // Only owner sessions are routed so far: a customer session (A3) is refused until readers route by
+  // its tenantId, so it can never reach the owner tenant's devices, drafts or alerts.
+  if (!isOwnerSession(session)) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
   const owner = await ownerTenantDeps(deps);
   let device: DeviceRecord;
   try {
