@@ -5,7 +5,7 @@ import { sha256 } from "../crypto";
 import { getDeps, type Deps } from "../deps";
 import { globalKey } from "../platform/keys";
 import { LOGIN_PATH } from "./guard";
-import { issueSession, loadSession, revokeAllSessions, revokeSessionId, type LoadedSession } from "../platform/sessions";
+import { isOwnerSession, issueSession, loadSession, revokeAllSessions, revokeSessionId, type LoadedSession } from "../platform/sessions";
 import { clearedSessionCookieOptions, LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_SECONDS, sessionCookieOptions, sessionIdFromToken, sessionSecretFromEnv } from "./session";
 import { ownerTenantDeps } from "../tenancy";
 import { endAllWebSessions, endWebSession, sessionNotEnded } from "./web-device";
@@ -69,10 +69,12 @@ export async function loginWithOwnerSecret(deps: Deps, candidate: string, ip: st
 }
 
 /**
- * The signed-in session (null when the cookie is missing, forged, expired, revoked, or the data
+ * The signed-in owner session (null when the cookie is missing, forged, expired, revoked, or the data
  * store can't be read: fails closed). Reading it slides the idle expiry (lib/platform/sessions.ts).
+ * A customer session (accounts A3) is null here too: every dashboard page and server action acts
+ * for the owner tenant, so customers get their own readers once they route by `tenantId`.
  */
-export async function currentSession(): Promise<LoadedSession | null> {
+export async function currentSession(): Promise<(LoadedSession & { role: "owner" }) | null> {
   const jar = await cookies();
   const value = jar.get(SESSION_COOKIE)?.value;
   if (!value) return null;
@@ -82,7 +84,8 @@ export async function currentSession(): Promise<LoadedSession | null> {
   } catch {
     return null; // No data store: no session can be checked.
   }
-  return loadSession(deps.kv, value, sessionSecretFromEnv(), deps.clock());
+  const session = await loadSession(deps.kv, value, sessionSecretFromEnv(), deps.clock());
+  return isOwnerSession(session) ? session : null;
 }
 
 /**

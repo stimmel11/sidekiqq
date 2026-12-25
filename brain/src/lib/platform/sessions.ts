@@ -9,7 +9,7 @@ import {
   signSessionId,
   type SessionInfo,
 } from "../dashboard/session";
-import { globalKey } from "./keys";
+import { globalKey, isTenantId } from "./keys";
 
 /**
  * Server-side web sessions (docs/WEBAPP.md §4.1; accounts slice A3, v2 sessions).
@@ -18,6 +18,8 @@ import { globalKey } from "./keys";
  *   g:sess:revoked:<sha256(sessionId)>  → "1" for longer than any session can live
  *   g:sess:index:owner                  → hash: sha256(sessionId) → absoluteExpiresAt (every owner session issued since this index existed)
  *   g:sess:cutoff:owner                 → ISO time: owner sessions created at or before it are refused ("Sign out everywhere")
+ *   g:sess:index:customer:<tenantId>    → the same index, for one customer tenant's sessions
+ *   g:sess:cutoff:customer:<tenantId>   → the same cutoff, for one customer tenant (never touches the owner's or another tenant's)
  *
  * The cookie (`v2.<sessionId>.<sig>`, lib/dashboard/session.ts) only names the session; this
  * record is the session. A session ends after SESSION_IDLE_SECONDS without use (each use slides
@@ -35,29 +37,40 @@ import { globalKey } from "./keys";
  * and make the refusal independent of the cutoff's TTL. The cutoff lives as long as a session can,
  * so by the time it expires every session it covers has hit the 90-day cap.
  *
- * Sessions are owner-only (`role: "owner"`) until Google sign-in; `tenantId` is the owner tenant's
- * id when its record could be ensured at sign-in, else null. Readers must still resolve the tenant
- * themselves (`ownerTenantDeps`); the field is for Google sign-in, which adds customer sessions.
+ * Roles: `owner` sessions carry the owner tenant's id when its record could be ensured at sign-in,
+ * else null; readers still resolve the tenant themselves (`ownerTenantDeps`). `customer` sessions
+ * (accounts A3, customer sessions slice 1) always name their tenant (a valid `t_…` id) and are
+ * scoped to it: their index and cutoff are per tenant. Nothing issues customer sessions yet
+ * (customer sign-up comes next), and every existing reader (pages, server actions, owner routes,
+ * `withPrincipal`, Google linking) accepts owner sessions only (`isOwnerSession`), so a customer
+ * session never reaches owner data before readers route by `tenantId`.
  */
 
 /** A used session's idle expiry moves forward once this much of it has passed. */
 export const SLIDE_EVERY_SECONDS = 24 * 60 * 60;
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
-const RecordSchema = z.object({
+const Times = {
   v: z.literal(2),
-  role: z.literal("owner"),
-  tenantId: z.string().min(1).max(64).nullable(),
   createdAt: z.iso.datetime(),
   idleExpiresAt: z.iso.datetime(),
   absoluteExpiresAt: z.iso.datetime(),
-});
+};
+const RecordSchema = z.discriminatedUnion("role", [
+  z.object({ ...Times, role: z.literal("owner"), tenantId: z.string().min(1).max(64).nullable() }),
+  z.object({ ...Times, role: z.literal("customer"), tenantId: z.string().refine(isTenantId, "invalid tenant id") }),
+]);
 export type SessionRecord = z.infer<typeof RecordSchema>;
+export type SessionRole = SessionRecord["role"];
 
-export interface LoadedSession extends SessionInfo {
-  role: SessionRecord["role"];
-  tenantId: string | null;
-  idleExpiresAt: Date;
+export type LoadedSession = SessionInfo & { idleExpiresAt: Date } & (
+    | { role: "owner"; tenantId: string | null }
+    | { role: "customer"; tenantId: string }
+  );
+
+/** True only for an owner session. Every reader that hands out the owner tenant's data must check this. */
+export function isOwnerSession<T extends { role: SessionRole }>(s: T | null | undefined): s is T & { role: "owner" } {
+  return s?.role === "owner";
 }
 
 /** The hash a session's keys are built from; safe to store elsewhere (it can't be turned back into a cookie). */
@@ -70,13 +83,33 @@ function recordKey(id: string): string {
 function revokedKey(id: string): string {
   return globalKey("sess", "revoked", sessionHash(id));
 }
-/** Which sign-ins "sign out everywhere" covers. Owner-only until Google sign-in adds a per-tenant scope. */
-export type SessionScope = { role: "owner" };
+/** Which sign-ins "sign out everywhere" covers: the owner's, or one customer tenant's. */
+export type SessionScope = { role: "owner" } | { role: "customer"; tenantId: string };
+/** The scope a session record belongs to. */
+export function sessionScope(r: { role: SessionRole; tenantId: string | null }): SessionScope {
+  if (r.role === "customer") {
+    if (!isTenantId(r.tenantId)) throw new Error("customer session without a valid tenant id");
+    return { role: "customer", tenantId: r.tenantId };
+  }
+  return { role: "owner" };
+}
+function scopeParts(scope: SessionScope): string[] {
+  if (scope.role === "owner") return ["owner"];
+  // Never build a key from an unchecked id (it would also let one tenant's id reach another's key).
+  if (!isTenantId(scope.tenantId)) throw new Error("invalid tenant id");
+  return ["customer", scope.tenantId];
+}
 function indexKey(scope: SessionScope): string {
-  return globalKey("sess", "index", scope.role);
+  return globalKey("sess", "index", ...scopeParts(scope));
 }
 function cutoffKey(scope: SessionScope): string {
-  return globalKey("sess", "cutoff", scope.role);
+  return globalKey("sess", "cutoff", ...scopeParts(scope));
+}
+/** Created at or before a readable cutoff, or the cutoff is unreadable (fails closed). */
+function coveredByCutoff(cutoff: string | null, createdAt: string): boolean {
+  if (cutoff === null) return false;
+  const c = Date.parse(cutoff);
+  return Number.isNaN(c) || Date.parse(createdAt) <= c;
 }
 function secondsUntil(t: number, now: Date): number {
   return Math.max(60, Math.ceil((t - now.getTime()) / 1000) + 60);
@@ -86,24 +119,21 @@ function secondsUntil(t: number, now: Date): number {
 export async function issueSession(
   kv: KV,
   secret: string,
-  opts: { role?: "owner"; tenantId?: string | null; now: Date },
+  opts: { role?: "owner"; tenantId?: string | null; now: Date } | { role: "customer"; tenantId: string; now: Date },
 ): Promise<{ value: string; session: LoadedSession }> {
   const now = opts.now;
+  // Checked before anything is written: a customer session always names a valid tenant.
+  if (opts.role === "customer" && !isTenantId(opts.tenantId)) throw new Error("customer session needs a valid tenant id");
   const id = newSessionId();
   const value = await signSessionId(secret, id);
   const absolute = new Date(now.getTime() + SESSION_MAX_SECONDS * 1000);
   const idle = new Date(Math.min(now.getTime() + SESSION_IDLE_SECONDS * 1000, absolute.getTime()));
-  const record: SessionRecord = {
-    v: 2,
-    role: opts.role ?? "owner",
-    tenantId: opts.tenantId ?? null,
-    createdAt: now.toISOString(),
-    idleExpiresAt: idle.toISOString(),
-    absoluteExpiresAt: absolute.toISOString(),
-  };
+  const times = { v: 2 as const, createdAt: now.toISOString(), idleExpiresAt: idle.toISOString(), absoluteExpiresAt: absolute.toISOString() };
+  const record: SessionRecord =
+    opts.role === "customer" ? { ...times, role: "customer", tenantId: opts.tenantId } : { ...times, role: "owner", tenantId: opts.tenantId ?? null };
   const created = await kv.set(recordKey(id), JSON.stringify(record), { nx: true, exSeconds: secondsUntil(idle.getTime(), now) });
   if (!created) throw new Error("session id collision");
-  await indexSession(kv, { role: record.role }, sessionHash(id), absolute, now);
+  await indexSession(kv, sessionScope(record), sessionHash(id), absolute, now);
   return { value, session: toLoaded(id, record) };
 }
 
@@ -125,7 +155,8 @@ async function indexSession(kv: KV, scope: SessionScope, hash: string, absolute:
 }
 
 function toLoaded(id: string, r: SessionRecord): LoadedSession {
-  return { nonce: id, expiresAt: new Date(r.absoluteExpiresAt), role: r.role, tenantId: r.tenantId, idleExpiresAt: new Date(r.idleExpiresAt) };
+  const base = { nonce: id, expiresAt: new Date(r.absoluteExpiresAt), idleExpiresAt: new Date(r.idleExpiresAt) };
+  return r.role === "customer" ? { ...base, role: "customer", tenantId: r.tenantId } : { ...base, role: "owner", tenantId: r.tenantId };
 }
 
 /**
@@ -144,13 +175,9 @@ export async function loadSession(kv: KV, value: string | null | undefined, secr
     if (!parsed.success) return null;
     record = parsed.data;
     if ((await kv.get(revokedKey(id))) !== null) return null;
-    const cutoff = await kv.get(cutoffKey({ role: record.role }));
-    if (cutoff !== null) {
-      const c = Date.parse(cutoff);
-      // An unreadable cutoff refuses everything (fails closed). Every new sign-in is refused too, so
-      // recovery is by hand: delete g:sess:cutoff:owner (it also expires after the 90-day cap).
-      if (Number.isNaN(c) || Date.parse(record.createdAt) <= c) return null;
-    }
+    // An unreadable cutoff refuses everything in its scope (fails closed). Every new sign-in is refused
+    // too, so recovery is by hand: delete that g:sess:cutoff:… key (it also expires after the 90-day cap).
+    if (coveredByCutoff(await kv.get(cutoffKey(sessionScope(record))), record.createdAt)) return null;
   } catch {
     return null;
   }
@@ -183,7 +210,7 @@ export async function loadSession(kv: KV, value: string | null | undefined, secr
  * linking: Google's redirect is cross-site, so the SameSite=Strict cookie isn't sent). Returns
  * the record's role and tenant, or null. Never throws: a store error is null (fails closed).
  */
-export async function liveSessionByHash(kv: KV, hash: string, now: Date): Promise<{ role: SessionRecord["role"]; tenantId: string | null } | null> {
+export async function liveSessionByHash(kv: KV, hash: string, now: Date): Promise<{ role: SessionRole; tenantId: string | null } | null> {
   if (!/^[0-9a-f]{64}$/.test(hash)) return null;
   try {
     const raw = await kv.get(globalKey("sess", hash));
@@ -192,11 +219,7 @@ export async function liveSessionByHash(kv: KV, hash: string, now: Date): Promis
     if (!parsed.success) return null;
     const record = parsed.data;
     if ((await kv.get(globalKey("sess", "revoked", hash))) !== null) return null;
-    const cutoff = await kv.get(cutoffKey({ role: record.role }));
-    if (cutoff !== null) {
-      const c = Date.parse(cutoff);
-      if (Number.isNaN(c) || Date.parse(record.createdAt) <= c) return null;
-    }
+    if (coveredByCutoff(await kv.get(cutoffKey(sessionScope(record))), record.createdAt)) return null;
     const t = now.getTime();
     const idle = Date.parse(record.idleExpiresAt);
     const absolute = Date.parse(record.absoluteExpiresAt);
@@ -215,13 +238,22 @@ export async function revokeSessionId(kv: KV, id: string): Promise<void> {
 }
 
 /** End one session by its `sessionHash` (a signed-in browser's `web` device was revoked). */
-export async function revokeSessionHash(kv: KV, hash: string): Promise<void> {
+export async function revokeSessionHash(kv: KV, hash: string, hint?: SessionScope): Promise<void> {
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("invalid session hash");
+  // Which index the entry lives in comes from the record, read before it is deleted. Best effort:
+  // an unreadable record (or one already gone) falls back to `hint` (the index being swept), else the owner index.
+  let scope: SessionScope = hint ?? { role: "owner" };
+  try {
+    const raw = await kv.get(globalKey("sess", hash));
+    const parsed = raw ? RecordSchema.safeParse(JSON.parse(raw)) : null;
+    if (parsed?.success) scope = sessionScope(parsed.data);
+  } catch {
+    // Keep the owner index.
+  }
   await kv.set(globalKey("sess", "revoked", hash), "1", { exSeconds: SESSION_MAX_SECONDS + 60 });
   await kv.del(globalKey("sess", hash));
   try {
-    // Sessions are owner-only; Google sign-in must drop the entry from the session's own scope instead.
-    await kv.hdel(indexKey({ role: "owner" }), hash);
+    await kv.hdel(indexKey(scope), hash);
   } catch {
     // The entry is harmless: revoking a revoked session again is a no-op, and it ages out at its cap.
   }
@@ -230,18 +262,23 @@ export async function revokeSessionHash(kv: KV, hash: string): Promise<void> {
 /**
  * For a request that loaded its session before a sign-out landed (a browser minting its `web`
  * device): true when that session has since been revoked or is covered by its scope's cutoff.
- * A missing record counts only once a cutoff exists. Fails closed: a store error returns true.
+ * The scope is the loaded session's (`scope`, default owner); a record that names another scope
+ * counts as signed out. A missing record counts only once that scope's cutoff exists. Fails
+ * closed: a store error returns true.
  */
-export async function sessionSignedOutSince(kv: KV, id: string): Promise<boolean> {
+export async function sessionSignedOutSince(kv: KV, id: string, scope: SessionScope = { role: "owner" }): Promise<boolean> {
   try {
     if ((await kv.get(revokedKey(id))) !== null) return true;
-    const cutoff = await kv.get(cutoffKey({ role: "owner" }));
-    if (cutoff === null) return false;
-    const c = Date.parse(cutoff);
+    const cutoff = await kv.get(cutoffKey(scope));
     const raw = await kv.get(recordKey(id));
-    const parsed = raw ? RecordSchema.safeParse(JSON.parse(raw)) : null;
-    if (!parsed?.success || Number.isNaN(c)) return true;
-    return Date.parse(parsed.data.createdAt) <= c;
+    if (raw !== null) {
+      const parsed = RecordSchema.safeParse(JSON.parse(raw));
+      if (!parsed.success) return true;
+      const own = sessionScope(parsed.data);
+      if (own.role !== scope.role || (own.role === "customer" && scope.role === "customer" && own.tenantId !== scope.tenantId)) return true;
+      return coveredByCutoff(cutoff, parsed.data.createdAt);
+    }
+    return cutoff !== null;
   } catch {
     return true;
   }
@@ -267,7 +304,7 @@ export async function revokeAllSessions(kv: KV, scope: SessionScope, now: Date):
   for (const hash of Object.keys(index)) {
     try {
       if (/^[0-9a-f]{64}$/.test(hash)) {
-        await revokeSessionHash(kv, hash);
+        await revokeSessionHash(kv, hash, scope);
         revoked++;
       } else {
         await kv.hdel(indexKey(scope), hash);
