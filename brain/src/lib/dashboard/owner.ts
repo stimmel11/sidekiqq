@@ -5,9 +5,9 @@ import { sha256 } from "../crypto";
 import { getDeps, type Deps } from "../deps";
 import { globalKey } from "../platform/keys";
 import { LOGIN_PATH } from "./guard";
-import { isOwnerSession, issueSession, loadSession, revokeAllSessions, revokeSessionId, type LoadedSession } from "../platform/sessions";
+import { isOwnerSession, issueSession, loadSession, revokeAllSessions, revokeSessionId, storedSessionScope, type LoadedSession } from "../platform/sessions";
 import { clearedSessionCookieOptions, LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_SECONDS, sessionCookieOptions, sessionIdFromToken, sessionSecretFromEnv } from "./session";
-import { ownerTenantDeps } from "../tenancy";
+import { customerTenantDeps, ownerTenantDeps } from "../tenancy";
 import { endAllWebSessions, endWebSession, sessionNotEnded } from "./web-device";
 
 /** Node-side session helpers for dashboard server components and server actions. */
@@ -95,6 +95,20 @@ export async function currentSession(): Promise<(LoadedSession & { role: "owner"
 async function endBrowserSession(deps: Deps, value: string, secret: string | null): Promise<void> {
   const id = await sessionIdFromToken(value, secret);
   if (!id) return;
+  // A customer session's browser state (its `web` device, push subscription, ended marker) lives in
+  // its own tenant, where withPrincipal minted it: read the record before it is revoked.
+  let browserDeps: Deps = deps;
+  try {
+    const scope = await storedSessionScope(deps.kv, id);
+    if (scope?.role === "customer") {
+      const ownerId = await deps.tenants.ownerTenantId();
+      const record = await deps.tenants.get(scope.tenantId);
+      // Also while the tenant is `deleting`: its browser must still be signed out.
+      if (record && record.role === "customer" && record.id === scope.tenantId && record.id !== ownerId) browserDeps = customerTenantDeps(deps, record);
+    }
+  } catch (err) {
+    console.error("[dashboard] session tenant unreadable at sign-out", err instanceof Error ? err.message : "unknown error");
+  }
   try {
     await revokeSessionId(deps.kv, id);
   } catch (err) {
@@ -103,7 +117,7 @@ async function endBrowserSession(deps: Deps, value: string, secret: string | nul
   try {
     // Even if the record had already gone; the markers then outlive any session.
     const now = deps.clock();
-    await endWebSession(deps, { nonce: id, expiresAt: new Date(now.getTime() + SESSION_MAX_SECONDS * 1000) }, { now });
+    await endWebSession(browserDeps, { nonce: id, expiresAt: new Date(now.getTime() + SESSION_MAX_SECONDS * 1000) }, { now });
   } catch (err) {
     console.error("[dashboard] web session not ended", err instanceof Error ? err.message : "unknown error");
   }
