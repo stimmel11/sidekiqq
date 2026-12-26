@@ -1,0 +1,1 @@
+- 2026-12-26: Accounts A3 customer session readers slice 1 (`crew/customer-principal`): `withPrincipal` and the session pair-code route route a customer session to its own active customer tenant (`sessionTenantDeps`, never the owner tenant); sign-out cleans up the customer's browser device. No API changes. 1706 brain tests.

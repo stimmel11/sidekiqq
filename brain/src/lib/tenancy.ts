@@ -14,8 +14,9 @@ import { DevicesRepo } from "./repos/devices";
  * looked up in the global `g:devtok` index first; a token with no usable global entry (missing, or
  * failing the tenant/device checks) falls back to the
  * legacy owner index (`<legacy prefix>:devtok:<hash>`) for the owner tenant only, and the global
- * entry is backfilled so the fallback runs once per device. Dashboard sessions are owner-only until
- * Google sign-in (A3), so they resolve to the owner tenant.
+ * entry is backfilled so the fallback runs once per device. Web sessions resolve through
+ * `sessionTenantDeps`: owner sessions to the owner tenant, customer sessions (A3) to their own
+ * active customer tenant only.
  *
  * The result's deps belong to one request. Customer tenants get fresh `tenantDeps` every time; the
  * owner tenant reuses `base` (its repos and connections already sit on the owner's prefix) with the
@@ -79,6 +80,30 @@ export async function ownerTenantDeps(base: Deps): Promise<Deps> {
 export function customerTenantDeps(base: Deps, record: TenantRecord): Deps {
   if (record.role !== "customer") throw new Error("not a customer tenant");
   return { ...base, ...tenantDeps(base, { id: record.id, prefix: record.prefix }) };
+}
+
+/**
+ * The deps a loaded web session acts in (accounts A3, customer session readers), or null when the
+ * session must be refused.
+ *
+ * - An owner session resolves to the owner tenant (`ownerTenantDeps`), as before.
+ * - A customer session resolves to the tenant its record names, and only when that tenant's record
+ *   is readable, `role: "customer"` and `status: "active"`, and is not the owner tenant. The owner
+ *   tenant's id is a `t_…` id too, so the id alone proves nothing: a customer session naming it (or
+ *   a missing, `deleting` or owner-role record) gets null and never the owner's data.
+ *
+ * Store errors propagate (the caller answers 500 and nothing is read). The session itself must
+ * already be verified (`loadSession`).
+ */
+export async function sessionTenantDeps(base: Deps, session: { role: "owner" | "customer"; tenantId: string | null }): Promise<Deps | null> {
+  if (session.role === "owner") return ownerTenantDeps(base);
+  if (session.role !== "customer" || typeof session.tenantId !== "string") return null;
+  const tenantId = session.tenantId;
+  if (tenantId === (await base.tenants.ownerTenantId())) return null;
+  const record = await base.tenants.get(tenantId);
+  if (!record || record.id !== tenantId || record.role !== "customer" || record.status !== "active") return null;
+  const deps = customerTenantDeps(base, record);
+  return deps.tenant.id === tenantId && deps.tenant.prefix !== base.tenant.prefix ? deps : null;
 }
 
 export type ResolvedDevice = { device: DeviceRecord; deps: Deps };
