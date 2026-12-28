@@ -34,6 +34,12 @@ export const icons = {
       <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
     </svg>
   ),
+  messages: (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden {...p}>
+      <path d="M4 5h16v11H9l-5 4z" />
+      <path d="M8 9.5h8M8 12.5h5" />
+    </svg>
+  ),
   devices: (
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden {...p}>
       <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
