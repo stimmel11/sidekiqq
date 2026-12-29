@@ -12,4 +12,5 @@
     <string name="handoff_waiting_body">Open SideKiqq to see it. Nothing happens until you tap.</string>
     <string name="channel_replies">Replies</string>
     <string name="channel_replies_desc">Assistant replies and drafts awaiting approval</string>
+    <string name="capture_listener_label">SideKiqq message reading</string>
 </resources>

@@ -50,6 +50,14 @@ The brain's `/api/cron/scan` sends a data message with the keys `title`, `body`,
 
 Notifications never carry a "send" action.
 
+## Message capture (SMS and Messenger)
+The Home tab's **Messages** card lets the owner opt in, per app, to SideKiqq reading incoming notifications from Google Messages, Samsung Messages and Messenger (`capture/`, docs/CHANNELS.md §5.1).
+- Tap **Open notification access** and allow SideKiqq, then turn on each app. Everything starts off; history from before an app was turned on isn't reported.
+- `MessageCaptureService` copies `MessagingStyle` entries (sender, time, text, attachment type) and posts them to `POST /api/messages/ingest` from an on-disk queue, in batches, with backoff.
+- Verification codes are dropped on the phone. Turning an app off, the brain answering `channel_off`, or unpairing deletes what was queued.
+- Read-only: it never uses a notification's actions (Reply, mark as read) and never dismisses anything. `CaptureNoSendTest` checks this.
+- On a sideloaded build, Android 13+ may show "Restricted setting" for notification access: open SideKiqq's App info, ⋮ → **Allow restricted settings**, then try again.
+
 ## Medallion relay
 Tap **Connect medallion** on the Home tab to start `MedallionService`, a foreground service of type connectedDevice. It uses plain `BluetoothGatt` (no Nordic library):
 1. Scans for service `5a1d0001-…`, connects, requests MTU 247 and enables notifications on AUDIO, CONTROL and BATTERY.

@@ -71,6 +71,7 @@ import com.sidekiqq.phone.ui.FollowUpsScreen
 import com.sidekiqq.phone.ui.HandoffDialog
 import com.sidekiqq.phone.ui.HomeScreen
 import com.sidekiqq.phone.ui.PairingScreen
+import com.sidekiqq.phone.ui.MessageCaptureCard
 import com.sidekiqq.phone.ui.ReachyCard
 import com.sidekiqq.phone.ui.SectionCard
 import com.sidekiqq.phone.ui.theme.SideKiqqTheme
@@ -261,6 +262,7 @@ private fun App(vm: MainViewModel, requestedTab: Tab) {
             Tab.HOME -> HomeScreen(state, onApproveAnswerDraft = { approveAction = it }, wearables = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         WearablesCard(vm)
+                        MessageCaptureCard()
                         ReachyCard(
                             host = state.reachyHost,
                             starting = state.reachyStarting,
