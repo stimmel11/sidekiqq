@@ -893,6 +893,18 @@ Multi-tenant accounts (before any second customer):
   minted) and Google linking. Nothing issues a customer session yet. For the reader slice: the owner
   tenant's id is a `t_…` id too, so resolving a customer session must load the tenant record and
   require `role: "customer"` and `status: "active"`. No API changes.
+  **A3 customer session readers slice 1 done 2026-12-26 (`crew/customer-principal`):**
+  `sessionTenantDeps` in `lib/tenancy.ts` resolves a loaded session: owner → `ownerTenantDeps`;
+  customer → its own tenant only when `g:tenant:<id>` is readable, `role: "customer"`,
+  `status: "active"`, and the id is not the one `g:owner` names (null → 401; store errors → 500).
+  `authenticatePrincipal` (`withPrincipal`: drafts, approve with the fingerprint, discard, ask,
+  transcribe, speak, commitments, commands, alerts, push register) mints the browser's `web` device
+  in that tenant and passes `sessionScope(session)` to the post-mint `sessionSignedOutSince` check;
+  `requireOwnerOrSessionTenant` (`POST /api/devices/pair-code`) returns that tenant, so its codes pair
+  into it. Sign-out reads the session record's scope before revoking and ends the browser's `web`
+  device and push subscription in the customer's tenant (also while `deleting`). Pages, server
+  actions, owner routes and Google linking still take owner sessions only, and nothing issues
+  customer sessions yet. No API changes.
   Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value,
   the session index and cutoff become per tenant, and readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
   `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`).
