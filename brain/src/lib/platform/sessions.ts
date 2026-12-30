@@ -41,9 +41,10 @@ import { globalKey, isTenantId } from "./keys";
  * else null; readers still resolve the tenant themselves (`ownerTenantDeps`). `customer` sessions
  * (accounts A3, customer sessions slice 1) always name their tenant (a valid `t_…` id) and are
  * scoped to it: their index and cutoff are per tenant. Nothing issues customer sessions yet
- * (customer sign-up comes next), and every existing reader (pages, server actions, owner routes,
- * `withPrincipal`, Google linking) accepts owner sessions only (`isOwnerSession`), so a customer
- * session never reaches owner data before readers route by `tenantId`.
+ * (customer sign-up comes next). Pages, server actions, owner routes and Google linking accept owner
+ * sessions only (`isOwnerSession`); `withPrincipal` and the session pair-code route (customer session
+ * readers slice 1) route a customer session to its own active customer tenant (`sessionTenantDeps`
+ * in lib/tenancy.ts), never the owner's.
  */
 
 /** A used session's idle expiry moves forward once this much of it has passed. */
@@ -227,6 +228,21 @@ export async function liveSessionByHash(kv: KV, hash: string, now: Date): Promis
     if (t >= idle || t >= absolute) return null;
     if (absolute - created > SESSION_MAX_SECONDS * 1000 || idle > absolute || created - t > CLOCK_SKEW_MS || idle - t > SESSION_IDLE_SECONDS * 1000 + CLOCK_SKEW_MS) return null;
     return { role: record.role, tenantId: record.tenantId };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The scope a stored session record names, whether or not it is still live (revoked marker and
+ * cutoff are not checked): for sign-out, to find the tenant whose browser state must be cleaned up.
+ * Null when the record is gone, malformed or unreadable.
+ */
+export async function storedSessionScope(kv: KV, id: string): Promise<SessionScope | null> {
+  try {
+    const raw = await kv.get(recordKey(id));
+    const parsed = raw ? RecordSchema.safeParse(JSON.parse(raw)) : null;
+    return parsed?.success ? sessionScope(parsed.data) : null;
   } catch {
     return null;
   }

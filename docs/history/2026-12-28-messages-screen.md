@@ -1,0 +1,1 @@
+- 2026-12-28: Channels read-only Messages screen (`crew/messages-screen`): dashboard `/dashboard/messages` (channels + newest 100 threads) and `/dashboard/messages/<threadId>` (newest 200 messages within retention) for the owner tenant, plain-text rendering of untrusted content, no forms or reply path, "Messages" nav entry. No API changes. 1704 brain tests.

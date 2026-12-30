@@ -5,9 +5,9 @@ import { safeEqual } from "./crypto";
 import { bearerToken, errorResponse, HttpError } from "./http";
 import type { DeviceRecord } from "./models";
 import { SESSION_COOKIE, sessionSecretFromEnv } from "./dashboard/session";
-import { isOwnerSession, loadSession } from "./platform/sessions";
-import { SessionEndedError, sessionNotEnded, sessionWebDevice } from "./dashboard/web-device";
-import { ownerTenantDeps, resolveDeviceToken, type ResolvedDevice } from "./tenancy";
+import { isOwnerSession, loadSession, sessionScope } from "./platform/sessions";
+import { isSessionEnded, SessionEndedError, sessionNotEnded, sessionWebDevice } from "./dashboard/web-device";
+import { ownerTenantDeps, resolveDeviceToken, sessionTenantDeps, type ResolvedDevice } from "./tenancy";
 
 /**
  * Auth middleware for route handlers. Next's edge `middleware.ts` only checks that a
@@ -93,7 +93,9 @@ export async function requireOwnerOrSession(req: Request, env: Record<string, st
  * The tenant comes only from the credential, never from a header, body or query. Session callers
  * also pass the fail-closed same-origin check (`requireSameOrigin`) on writes, before the session
  * is looked at (also on a GET, harmlessly: the route only takes POST). A device token is never enough (it is not the owner secret: 401).
- * Dashboard sessions are owner-only until Google sign-in, so both resolve to the owner tenant.
+ * The owner secret and an owner session resolve to the owner tenant; a customer session resolves to
+ * its own tenant through `sessionTenantDeps` (record readable, `role: "customer"`, `active`, not
+ * the owner tenant), else 401. A session signed out on this browser is refused either way.
  */
 export async function requireOwnerOrSessionTenant(
   req: Request,
@@ -101,13 +103,19 @@ export async function requireOwnerOrSessionTenant(
   env: Record<string, string | undefined> = process.env,
 ): Promise<{ via: "secret" | "session"; deps: Deps }> {
   const header = req.headers.get("x-owner-secret") ?? bearerToken(req);
-  if (header === null) {
-    // Any other `Authorization` (not a bearer) never falls back to the cookie.
-    if (req.headers.has("authorization") || !cookieValue(req, SESSION_COOKIE)) throw new HttpError(401, "Owner authentication required", "unauthorized");
-    requireSameOrigin(req);
+  if (header !== null) {
+    if (!isOwnerSecret(header)) throw new HttpError(401, "Owner authentication required", "unauthorized");
+    return { via: "secret", deps: await ownerTenantDeps(base) };
   }
-  const via = await requireOwnerOrSession(req, env);
-  return { via, deps: await ownerTenantDeps(base) };
+  const value = cookieValue(req, SESSION_COOKIE);
+  // Any other `Authorization` (not a bearer) never falls back to the cookie.
+  if (req.headers.has("authorization") || !value) throw new HttpError(401, "Sign-in required", "unauthorized");
+  requireSameOrigin(req);
+  const session = await loadSession(base.kv, value, sessionSecretFromEnv(env), base.clock());
+  if (!session) throw new HttpError(401, "Sign-in required", "unauthorized");
+  const deps = await sessionTenantDeps(base, session);
+  if (!deps || (await isSessionEnded(deps, session))) throw new HttpError(401, "Sign-in required", "unauthorized");
+  return { via: "session", deps };
 }
 
 /**
@@ -138,7 +146,7 @@ function appOrigin(): string | null {
 }
 
 /**
- * Who is calling a device route: a paired device's token, or the owner's dashboard session, plus
+ * Who is calling a device route: a paired device's token, or a signed-in web session (owner or customer), plus
  * the deps of the tenant it belongs to (accounts A2-i). Handlers must use these deps, never getDeps().
  */
 export type Principal = { via: "device" | "session"; device: DeviceRecord; deps: Deps };
@@ -146,8 +154,9 @@ export type Principal = { via: "device" | "session"; device: DeviceRecord; deps:
 /**
  * `withPrincipal` auth (docs/WEBAPP.md §4.2). An `Authorization` header means a device token and
  * nothing else (a cookie next to it is ignored; the owner secret is not a device token). With no
- * `Authorization` header, a valid dashboard session cookie plus the fail-closed same-origin check
- * yields that browser's own `web` device. Session callers get extra checks in the routes that need them
+ * `Authorization` header, a valid session cookie plus the fail-closed same-origin check yields that
+ * browser's own `web` device in the session's tenant: the owner tenant for an owner session, the
+ * customer's own tenant for a customer session (accounts A3, `sessionTenantDeps`). Session callers get extra checks in the routes that need them
  * (the approve route requires the confirmation fingerprint).
  */
 export async function authenticatePrincipal(
@@ -160,23 +169,24 @@ export async function authenticatePrincipal(
     return { via: "device", ...resolved };
   }
   const value = cookieValue(req, SESSION_COOKIE);
-  if (!value) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
+  if (!value) throw new HttpError(401, "A device token or a signed-in session is required", "unauthorized");
   requireSameOrigin(req);
   const session = await loadSession(deps.kv, value, sessionSecretFromEnv(opts.env ?? process.env), deps.clock());
-  // Only owner sessions are routed so far: a customer session (A3) is refused until readers route by
-  // its tenantId, so it can never reach the owner tenant's devices, drafts or alerts.
-  if (!isOwnerSession(session)) throw new HttpError(401, "A device token or a signed-in owner session is required", "unauthorized");
-  const owner = await ownerTenantDeps(deps);
+  if (!session) throw new HttpError(401, "A device token or a signed-in session is required", "unauthorized");
+  // The session's own tenant (accounts A3): the owner tenant for an owner session; for a customer
+  // session the tenant its record names, only if that tenant is an active customer (never the owner).
+  const tenant = await sessionTenantDeps(deps, session);
+  if (!tenant) throw new HttpError(401, "A device token or a signed-in session is required", "unauthorized");
   let device: DeviceRecord;
   try {
-    // This browser's own `web` device (one per sign-in, docs/WEBAPP.md §4.2).
-    device = await sessionWebDevice(owner, session, req.headers.get("user-agent"), { key: opts.key });
+    // This browser's own `web` device (one per sign-in, docs/WEBAPP.md §4.2), in the session's tenant.
+    device = await sessionWebDevice(tenant, session, req.headers.get("user-agent"), { key: opts.key, scope: sessionScope(session) });
   } catch (err) {
     if (err instanceof SessionEndedError) throw new HttpError(401, "This session was signed out. Sign in again.", "unauthorized");
     throw err;
   }
-  owner.repos.devices.touch(device.id).catch(() => undefined);
-  return { via: "session", device, deps: owner };
+  tenant.repos.devices.touch(device.id).catch(() => undefined);
+  return { via: "session", device, deps: tenant };
 }
 
 /** Vercel Cron sends `Authorization: Bearer $CRON_SECRET`; `X-Cron-Secret` is accepted for manual runs. */
@@ -208,9 +218,9 @@ export function withDevice<P = Record<string, never>>(
 }
 
 /**
- * Like withDevice, but also accepts the owner's dashboard session (see authenticatePrincipal).
- * `principal.via` tells the handler which one; `device` is the device token's record or the
- * owner's `web` device. Only routes listed in middleware's `PRINCIPAL_ROUTES` receive cookies.
+ * Like withDevice, but also accepts a signed-in web session (see authenticatePrincipal).
+ * `principal.via` tells the handler which one; `device` is the device token's record or that
+ * browser's `web` device, in the caller's own tenant. Only routes listed in middleware's `PRINCIPAL_ROUTES` receive cookies.
  */
 export function withPrincipal<P = Record<string, never>>(
   handler: (req: NextRequest, ctx: { device: DeviceRecord; principal: Principal; deps: Deps; params: P }) => Promise<Response>,

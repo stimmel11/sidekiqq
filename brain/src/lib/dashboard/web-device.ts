@@ -1,7 +1,7 @@
 import { decrypt, encrypt, encryptionKeyFromEnv, sha256 } from "../crypto";
 import type { Deps } from "../deps";
 import type { DeviceRecord } from "../models";
-import { revokeSessionHash, sessionHash, sessionSignedOutSince } from "../platform/sessions";
+import { revokeSessionHash, sessionHash, sessionSignedOutSince, type SessionScope } from "../platform/sessions";
 import { SESSION_MAX_SECONDS, type SessionInfo } from "./session";
 
 /**
@@ -193,13 +193,15 @@ async function revokeBrowser(deps: Deps, h: string, exceptId?: string): Promise<
 
 /**
  * The `web` device of the browser holding this (already verified) session, minting one on first
- * use. Throws SessionEndedError if the session was signed out.
+ * use. Throws SessionEndedError if the session was signed out. `deps` must be the session's own
+ * tenant (`sessionTenantDeps`) and `opts.scope` its scope (`sessionScope(session)`; default owner),
+ * so a customer's "sign out everywhere" cutoff is the one re-checked after minting.
  */
 export async function sessionWebDevice(
   deps: Deps,
   session: SessionInfo,
   userAgent: string | null | undefined,
-  opts: { key?: Buffer; now?: Date } = {},
+  opts: { key?: Buffer; now?: Date; scope?: SessionScope } = {},
 ): Promise<DeviceRecord> {
   const key = opts.key ?? encryptionKeyFromEnv();
   const now = opts.now ?? deps.clock();
@@ -232,7 +234,7 @@ export async function sessionWebDevice(
   // Signed out (this browser, or everywhere) while we were minting: don't leave a live device behind.
   // The index entry above is written before this check, so a "sign out everywhere" that this check
   // misses (its cutoff not yet written) reads the entry and revokes the device itself.
-  if ((await deps.kv.get(endedKey(deps, h))) || (await sessionSignedOutSince(deps.kv, session.nonce))) {
+  if ((await deps.kv.get(endedKey(deps, h))) || (await sessionSignedOutSince(deps.kv, session.nonce, opts.scope))) {
     await revokeBrowser(deps, h);
     await deps.kv.del(mapKey(deps, h));
     throw new SessionEndedError();
