@@ -117,6 +117,7 @@ export class ChannelsRepo {
     return this.channels.all();
   }
 
+  /** Owner on/off goes through `setChannelOnOff` (lib/channels/manage.ts), which holds the ingest lock. */
   async setChannelStatus(id: string, status: Channel["status"]): Promise<Channel | null> {
     const c = await this.channels.get(id);
     if (!c) return null;
@@ -171,8 +172,8 @@ export class ChannelsRepo {
 
   /**
    * The owner stops (or resumes) SideKiqq reading a thread. Returns null for an unknown id.
-   * Not under the ingest lock: an ingest call running at the same moment may still store its batch
-   * and could overwrite the flag. When a mute route is added, take `lockIngest()` around this call.
+   * Not under the ingest lock by itself: callers that act for the owner go through
+   * `setThreadMuted` (lib/channels/manage.ts), which takes `lockIngest()` around this call.
    */
   async setMuted(threadId: string, muted: boolean): Promise<ChannelThread | null> {
     const t = await this.threads.get(threadId);
@@ -239,7 +240,9 @@ export class ChannelsRepo {
       const rows = sortOldestFirst(await col.all());
       const drop = rows.slice(0, Math.min(excess, rows.length));
       await Promise.all(drop.map((m) => col.delete(m.id)));
-      await this.threads.put({ ...t, messageCount: rows.length - drop.length });
+      // Keep a mute set meanwhile (e.g. after a slow call outlived the ingest lock).
+      const fresh = await this.threads.get(t.id);
+      await this.threads.put({ ...(fresh ?? t), messageCount: rows.length - drop.length });
       excess -= drop.length;
       deleted += drop.length;
     }

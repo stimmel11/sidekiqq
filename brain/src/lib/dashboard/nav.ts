@@ -15,6 +15,7 @@ export function dashboardNav(role: SessionRole, counts: { overdue: number; draft
     { href: "/dashboard/followups", label: "Follow-ups", icon: "followups", count: c.followups, countLabel: "open" },
     { href: "/dashboard/drafts", label: "Drafts", icon: "drafts", count: c.drafts, countLabel: "awaiting approval" },
     { href: "/dashboard/commitments", label: "Commitments", icon: "commitments", count: c.overdue, countLabel: "overdue", urgent: true },
+    { href: "/dashboard/messages", label: "Messages", icon: "messages", tabBar: false },
     { href: "/dashboard/devices", label: "Devices", icon: "devices", tabBar: false },
     { href: "/dashboard/connections", label: "Connections", icon: "connections", tabBar: false },
     { href: "/dashboard/account", label: "Account", icon: "account", tabBar: false },
