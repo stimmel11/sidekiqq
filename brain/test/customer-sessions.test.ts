@@ -22,6 +22,8 @@ import { makeDeps, req, type TestDeps } from "./fakes";
 /**
  * Customer sessions, slice 1 (accounts A3, docs/WEBAPP.md §4.1): the session layer knows
  * `role: "customer"` with a per-tenant index and cutoff, and every existing reader refuses it.
+ * (Since customer session readers slice 1, `withPrincipal` and the session pair-code route route a
+ * customer session to its own active customer tenant: test/customer-principal.test.ts.)
  */
 
 const SECRET = "test-session-secret-0123456789abcdef";
@@ -188,7 +190,7 @@ describe("per-tenant sign out everywhere", () => {
 });
 
 describe("existing readers accept owner sessions only", () => {
-  it("withPrincipal refuses a customer session (no web device is minted)", async () => {
+  it("withPrincipal refuses a customer session whose tenant has no record (no web device is minted; routing is in customer-principal.test.ts)", async () => {
     const deps = setup();
     const { value } = await customer(deps);
     await expect(authenticatePrincipal(req("GET", "/api/drafts", { headers: { cookie: cookieOf(value) } }), deps)).rejects.toMatchObject({ status: 401 });

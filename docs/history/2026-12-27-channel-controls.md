@@ -1,0 +1,1 @@
+- 2026-12-27: Channels slice 1b (`crew/channel-controls`): owner-secret channel on/off and thread mute routes under the ingest lock (+ channel/thread lists); nothing sends or deletes. 1703 brain tests.
