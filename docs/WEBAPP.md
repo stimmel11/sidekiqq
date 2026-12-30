@@ -361,7 +361,7 @@ raw header) and claims the entry with SET NX; a concurrent loser revokes its own
 two. Sign-out (`logout` → `endWebSession`) revokes that browser's device, clears its Web Push subscription and marks
 the nonce ended (`…:dashboard:session-ended:<hash>`, until the cookie would expire). An ended cookie is 401 on every
 `withPrincipal` route (instead of minting a new device), on `/api/connections*` (`requireOwnerOrSession`) and in every
-dashboard page and server action (`requireOwnerSession`; fails closed if the store errors). Since 3b-ii-b-iii,
+dashboard page and server action (`requireOwnerSession`, or `currentDashboardPrincipal` on the screens built for customers too; both fail closed if the store errors). Since 3b-ii-b-iii,
 `POST /api/devices/:id/revoke` ends the session the same way. A sign-out that lands while a first request is minting
 revokes the new device too. Each mint sweeps devices whose session expired (index hash `…:dashboard:web-sessions`) and,
 once (while the old stored token still exists), retires the old shared "Owner web dashboard" device (kind `web` or
@@ -905,6 +905,15 @@ Multi-tenant accounts (before any second customer):
   device and push subscription in the customer's tenant (also while `deleting`). Pages, server
   actions, owner routes and Google linking still take owner sessions only, and nothing issues
   customer sessions yet. No API changes.
+  **Customer session readers slice 2 done 2026-12-30 (`crew/customer-account`):** `currentDashboardPrincipal` /
+  `requireDashboardPrincipal` (`lib/dashboard/owner.ts`) give a dashboard screen the session (owner or customer) and
+  its tenant's deps through `sessionTenantDeps`; the ended marker is checked where sign-out writes it (legacy scope for
+  the owner, the customer's own tenant for a customer). The layout, the Account screen and its profile and
+  "sign out everywhere" actions take either role: a customer edits only its own tenant's profile, gets an
+  Account-only nav with no counts, no Google sign-in card, and "sign out everywhere" sets only
+  `g:sess:cutoff:customer:<tenantId>` and sweeps `web` devices in its own tenant (`signOutEverywhereCustomer`).
+  Every other page and server action stays owner-only (`requireOwnerSession`) and sends a signed-in customer to
+  `/dashboard/account` without reading anything. No API changes.
   Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value,
   the session index and cutoff become per tenant, and readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
   `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`).

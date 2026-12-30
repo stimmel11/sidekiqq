@@ -4,11 +4,11 @@ import { isOwnerSecret } from "../auth";
 import { sha256 } from "../crypto";
 import { getDeps, type Deps } from "../deps";
 import { globalKey } from "../platform/keys";
-import { LOGIN_PATH } from "./guard";
-import { isOwnerSession, issueSession, loadSession, revokeAllSessions, revokeSessionId, storedSessionScope, type LoadedSession } from "../platform/sessions";
+import { DASHBOARD_PREFIX, LOGIN_PATH } from "./guard";
+import { isOwnerSession, issueSession, loadSession, revokeAllSessions, revokeSessionId, sessionScope, storedSessionScope, type LoadedSession } from "../platform/sessions";
 import { clearedSessionCookieOptions, LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_SECONDS, sessionCookieOptions, sessionIdFromToken, sessionSecretFromEnv } from "./session";
-import { customerTenantDeps, ownerTenantDeps } from "../tenancy";
-import { endAllWebSessions, endWebSession, sessionNotEnded } from "./web-device";
+import { customerTenantDeps, ownerTenantDeps, sessionTenantDeps } from "../tenancy";
+import { endAllWebSessions, endWebSession, isSessionEnded, sessionNotEnded } from "./web-device";
 
 /** Node-side session helpers for dashboard server components and server actions. */
 
@@ -21,9 +21,63 @@ export async function hasOwnerSession(): Promise<boolean> {
   return session !== null && (await sessionNotEnded(getDeps, session));
 }
 
-/** Use at the top of every dashboard page and server action (middleware already checked; this is defense in depth). */
+/** The one dashboard screen a customer session can open so far (accounts A3, customer readers slice 2). */
+export const CUSTOMER_HOME_PATH = `${DASHBOARD_PREFIX}/account`;
+
+/**
+ * Use at the top of every owner-only dashboard page and server action (middleware already checked;
+ * this is defense in depth). A signed-in customer is sent to the Account screen (never shown the
+ * owner's data); anyone else to the login page.
+ */
 export async function requireOwnerSession(): Promise<void> {
-  if (!(await hasOwnerSession())) redirect(LOGIN_PATH);
+  if (await hasOwnerSession()) return;
+  if ((await currentDashboardPrincipal())?.session.role === "customer") redirect(CUSTOMER_HOME_PATH);
+  redirect(LOGIN_PATH);
+}
+
+/** A signed-in dashboard session (owner or customer) and the tenant deps it acts in. */
+export type DashboardPrincipal = { session: LoadedSession; deps: Deps };
+
+/**
+ * The signed-in session, owner or customer, with its tenant's deps (accounts A3, customer readers
+ * slice 2), or null. Fails closed: no cookie, a session the store refuses, a signed-out browser,
+ * or any store error is null.
+ *
+ * - Owner: the owner tenant (`ownerTenantDeps`); the ended marker is checked where owner sign-out
+ *   writes it (the legacy scope), exactly as `hasOwnerSession`.
+ * - Customer: its own tenant through `sessionTenantDeps` (readable, `role: "customer"`, `active`,
+ *   never the owner tenant); the ended marker is checked in that tenant, where sign-out writes it.
+ *
+ * Only screens and actions built for both roles may use this; owner-only ones keep `requireOwnerSession`.
+ */
+export async function currentDashboardPrincipal(): Promise<DashboardPrincipal | null> {
+  const jar = await cookies();
+  const value = jar.get(SESSION_COOKIE)?.value;
+  if (!value) return null;
+  let base: Deps;
+  try {
+    base = getDeps();
+  } catch {
+    return null; // No data store: no session can be checked.
+  }
+  try {
+    const session = await loadSession(base.kv, value, sessionSecretFromEnv(), base.clock());
+    if (!session) return null;
+    const deps = await sessionTenantDeps(base, session);
+    if (!deps) return null;
+    if (await isSessionEnded(isOwnerSession(session) ? base : deps, session)) return null;
+    return { session, deps };
+  } catch (err) {
+    console.error("[dashboard] session tenant unreadable", err instanceof Error ? err.message : "unknown error");
+    return null;
+  }
+}
+
+/** `currentDashboardPrincipal`, or a redirect to the login page. */
+export async function requireDashboardPrincipal(): Promise<DashboardPrincipal> {
+  const principal = await currentDashboardPrincipal();
+  if (!principal) redirect(LOGIN_PATH);
+  return principal;
 }
 
 export type LoginResult = { ok: true } | { ok: false; error: string };
@@ -71,8 +125,8 @@ export async function loginWithOwnerSecret(deps: Deps, candidate: string, ip: st
 /**
  * The signed-in owner session (null when the cookie is missing, forged, expired, revoked, or the data
  * store can't be read: fails closed). Reading it slides the idle expiry (lib/platform/sessions.ts).
- * A customer session (accounts A3) is null here too: every dashboard page and server action acts
- * for the owner tenant, so customers get their own readers once they route by `tenantId`.
+ * A customer session (accounts A3) is null here: owner-only screens use this; the screens built for
+ * customers too use `currentDashboardPrincipal`, which routes by the session's tenant.
  */
 export async function currentSession(): Promise<(LoadedSession & { role: "owner" }) | null> {
   const jar = await cookies();
@@ -173,3 +227,33 @@ export async function signOutEverywhere(deps: Deps): Promise<SignOutEverywhereRe
 }
 
 export type SignOutEverywhereResult = "done" | "partial" | "failed";
+
+/**
+ * "Sign out everywhere" for a customer session (Account screen; accounts A3): refuse every session
+ * of this customer tenant only (its own cutoff and index, `g:sess:cutoff|index:customer:<tenantId>`),
+ * revoke each of its browsers' `web` devices and push subscriptions in its own tenant, and clear this
+ * browser's cookie. The owner's and other customers' sessions are never touched. Same results as
+ * `signOutEverywhere`.
+ */
+export async function signOutEverywhereCustomer(base: Deps, principal: DashboardPrincipal): Promise<SignOutEverywhereResult> {
+  const { session, deps } = principal;
+  if (session.role !== "customer" || deps.tenant.id !== session.tenantId) return "failed";
+  const now = base.clock();
+  try {
+    await revokeAllSessions(base.kv, sessionScope(session), now);
+  } catch (err) {
+    console.error("[dashboard] customer sign out everywhere failed", err instanceof Error ? err.message : "unknown error");
+    return "failed";
+  }
+  let failed = 0;
+  try {
+    failed += (await endAllWebSessions(deps, { now })).failed;
+  } catch (err) {
+    failed++;
+    console.error("[dashboard] customer web sessions not ended", err instanceof Error ? err.message : "unknown error");
+  }
+  const jar = await cookies();
+  jar.set(SESSION_COOKIE, "", clearedSessionCookieOptions());
+  if (jar.get(LEGACY_SESSION_COOKIE)) jar.delete(LEGACY_SESSION_COOKIE);
+  return failed > 0 ? "partial" : "done";
+}
