@@ -86,6 +86,25 @@
             android:exported="false"
             android:foregroundServiceType="microphone|connectedDevice" />
 
+        <!--
+            Message capture (docs/CHANNELS.md §5.1): reads notifications from the SMS/Messenger apps
+            the owner turns on in the app. Only the system can bind it, after the owner grants
+            notification access in Settings. Read-only: it never uses a notification's actions.
+        -->
+        <service
+            android:name=".capture.MessageCaptureService"
+            android:exported="true"
+            android:label="@string/capture_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <!-- API 31+: conversation and alerting notifications only, not silent/ongoing ones (ignored on API 30). -->
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting" />
+        </service>
+
         <!-- FCM -->
         <service
             android:name=".push.SideKiqqMessagingService"

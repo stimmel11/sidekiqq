@@ -1,0 +1,1 @@
+- 2026-12-29: Channels Android capture slice 1 (`crew/sms-capture`): opt-in per-app notification listener for Google/Samsung Messages and Messenger posting to `/api/messages/ingest` (on-disk queue, backoff, mutes, channel off, OTP filter, read-only). Android unverified until CI; 39 capture JVM tests pass via kotlinc. 1688 brain tests.

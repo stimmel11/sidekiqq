@@ -144,6 +144,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun unpair() {
         store.clear()
+        // Message capture consent and queued messages belong to the old pairing's account.
+        app.appScope.launch(Dispatchers.IO) { com.sidekiqq.phone.capture.MessageCapture.reset(app) }
         viewModelScope.launch { app.wearRelay.clearConfig() }
         conversationId = null
         pollJob?.cancel()
