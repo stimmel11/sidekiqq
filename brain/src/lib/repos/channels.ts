@@ -41,7 +41,8 @@ export interface ChannelLimits {
  * - `P:msgdedupe:<dedupeKey>` (TTL DEDUPE_TTL_SECONDS)
  * - `P:lock:msg-ingest` (TTL INGEST_LOCK_SECONDS)
  * Retention runs when a thread is written (`trimThread`); a sweep for threads that went quiet is a
- * follow-up (PROGRESS.md). Nothing here sends anything.
+ * follow-up (PROGRESS.md). `purgeThread` deletes a thread's stored data for "delete what was
+ * collected". Nothing here sends anything.
  */
 export class ChannelsRepo {
   private readonly channels: Collection<Channel>;
@@ -179,6 +180,43 @@ export class ChannelsRepo {
     const t = await this.threads.get(threadId);
     if (!t) return null;
     return this.threads.put({ ...t, muted });
+  }
+
+  /** Title a muted thread keeps after a purge (the real title can be a name or a number). */
+  static readonly PURGED_MUTED_TITLE = "Muted conversation";
+
+  /**
+   * "Delete what was collected" for one thread (docs/CHANNELS.md §7). Deletes the thread's stored
+   * messages. An unmuted thread then loses its record (title, participants) and its source-key
+   * index; a muted thread keeps a bare record (generic title, no participants, count 0) so the
+   * owner's mute still holds if the channel is turned back on. The record goes before the index:
+   * an index left without a record (a call that died halfway) is harmless, since
+   * `findOrCreateThread` recreates an empty record for it. Callers hold the ingest lock
+   * (lib/channels/manage.ts). Returns how many messages were deleted and whether the record went.
+   */
+  async purgeThread(thread: ChannelThread): Promise<{ deletedMessages: number; deletedThread: boolean }> {
+    const col = this.messagesOf(thread.id);
+    const deletedMessages = Object.keys(await this.kv.hgetall(col.key)).length;
+    await this.kv.del(col.key);
+    // Re-read the owner-set flag just before deciding, like trimThread.
+    const fresh = await this.threads.get(thread.id);
+    if (fresh?.muted ?? thread.muted) {
+      const { client: _client, lastExtractedAt: _extracted, ...rest } = fresh ?? thread;
+      await this.threads.put({ ...rest, title: ChannelsRepo.PURGED_MUTED_TITLE, participants: [], messageCount: 0 });
+      return { deletedMessages, deletedThread: false };
+    }
+    await this.threads.delete(thread.id);
+    const indexKey = `${this.prefix}:thrkey:${thread.key}`;
+    if ((await this.kv.get(indexKey)) === thread.id) await this.kv.del(indexKey);
+    return { deletedMessages, deletedThread: true };
+  }
+
+  /** Extends the ingest lock if it is still ours; false if it expired or another call holds it. */
+  async refreshIngestLock(token: string): Promise<boolean> {
+    const key = `${this.prefix}:lock:msg-ingest`;
+    if ((await this.kv.get(key)) !== token) return false;
+    await this.kv.set(key, token, { exSeconds: INGEST_LOCK_SECONDS });
+    return true;
   }
 
   // --- messages --------------------------------------------------------------------------------
