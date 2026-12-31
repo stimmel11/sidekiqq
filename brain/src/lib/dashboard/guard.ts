@@ -3,10 +3,10 @@ import { nextWithShellHeaders } from "../pwa/shell";
 import { clearedSessionCookieOptions, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sessionSecretFromEnv, verifySession } from "./session";
 
 /**
- * Edge-safe guard for the owner dashboard, called from src/middleware.ts.
+ * Edge-safe guard for the dashboard (owner, and customer sessions on the screens built for them), called from src/middleware.ts.
  * Every /dashboard page and every server action posted to one (actions POST to the page URL)
  * requires a validly signed v2 session cookie. This is the edge pre-check only (no data store):
- * pages and server actions check the session record themselves (`requireOwnerSession`).
+ * pages and server actions check the session record themselves (`requireOwnerSession` or `currentDashboardPrincipal`).
  */
 
 export const DASHBOARD_PREFIX = "/dashboard";

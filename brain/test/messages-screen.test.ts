@@ -292,8 +292,9 @@ describe("Messages pages", () => {
 });
 
 describe("dashboard nav", () => {
-  it("links the Messages screen", () => {
-    const src = readFileSync(join(__dirname, "../src/app/(dashboard)/dashboard/layout.tsx"), "utf8");
-    expect(src).toContain('{ href: "/dashboard/messages", label: "Messages", icon: "messages", tabBar: false }');
+  it("links the Messages screen (owner nav only; the nav lives in lib/dashboard/nav.ts)", async () => {
+    const { dashboardNav } = await import("@/lib/dashboard/nav");
+    expect(dashboardNav("owner", null)).toContainEqual({ href: "/dashboard/messages", label: "Messages", icon: "messages", tabBar: false });
+    expect(dashboardNav("customer", null).some((i) => i.href === "/dashboard/messages")).toBe(false);
   });
 });

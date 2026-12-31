@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDeps } from "@/lib/deps";
-import { currentSession, logout, requireOwnerSession, signOutEverywhere } from "@/lib/dashboard/owner";
+import { currentSession, logout, requireDashboardPrincipal, requireOwnerSession, signOutEverywhere, signOutEverywhereCustomer } from "@/lib/dashboard/owner";
 import { SIGNIN_COOKIE, signInCookieOptions, startGoogleSignIn, unlinkGoogleSignIn } from "@/lib/dashboard/google-signin";
 import { disconnect, setCapability, startConnect } from "@/lib/connectors/manage";
 import { HttpError } from "@/lib/http";
@@ -13,7 +13,9 @@ import { saveProfileForm } from "@/lib/dashboard/account";
 import type { ConfirmState } from "@/components/ui/ConfirmDialog";
 
 /**
- * Dashboard server actions. Each one re-checks the owner session (middleware already did).
+ * Dashboard server actions. Each one re-checks the session (middleware already did): the owner
+ * session, except the Account screen's profile and sign-out-everywhere actions, which also take a
+ * customer session and act in that customer's own tenant (accounts A3).
  * Drafts (approve / discard), commitments (complete), Talk (transcribe / ask / speak) and pairing
  * codes are not here: the browser posts those to the API routes as the session (lib/dashboard/browser-api.ts,
  * lib/talk/client.ts, docs/WEBAPP.md §4.2).
@@ -53,19 +55,14 @@ const ACCOUNT = "/dashboard/account";
 
 /**
  * Account screen: saves the signed-in tenant's name and time zone (lib/dashboard/account.ts).
- * Only an outcome code goes in the redirect.
+ * Owner or customer session (accounts A3): the owner's goes to the owner tenant (the same profile
+ * the ask route and the scan read; the prefix can move off legacy, §3.2), a customer's to its own
+ * tenant only. Only an outcome code goes in the redirect.
  */
 export async function saveProfileAction(form: FormData): Promise<void> {
-  await requireOwnerSession();
+  const principal = await requireDashboardPrincipal();
   const fields = { name: str(form, "name"), timezone: str(form, "timezone") };
-  // The owner tenant's deps, the same profile the ask route and the scan read (the prefix can move off legacy, §3.2).
-  const outcome = await ownerTenantDeps(getDeps()).then(
-    (deps) => saveProfileForm(deps.profile, fields),
-    (err) => {
-      console.error("[account] owner tenant unreadable", (err as Error)?.message);
-      return "save" as const;
-    },
-  );
+  const outcome = await saveProfileForm(principal.deps.profile, fields);
   revalidatePath(ACCOUNT);
   redirect(outcome === "saved" || outcome === "unchanged" ? `${ACCOUNT}?done=${outcome}` : `${ACCOUNT}?error=${outcome}`);
 }
@@ -145,15 +142,16 @@ export async function logoutAction(): Promise<void> {
 }
 
 /**
- * Account screen "Sign out everywhere": every signed-in browser (this one included) is signed out
- * and its `web` device revoked; paired native devices keep working. Only an outcome code goes in
+ * Account screen "Sign out everywhere": every signed-in browser of this account (this one included)
+ * is signed out and its `web` device revoked; paired native devices keep working. Only an outcome code goes in
  * the redirect.
  */
 export async function signOutEverywhereAction(): Promise<void> {
-  await requireOwnerSession();
+  // Owner: every owner session. Customer (accounts A3): only that customer tenant's sessions.
+  const principal = await requireDashboardPrincipal();
   let result: Awaited<ReturnType<typeof signOutEverywhere>> = "failed";
   try {
-    result = await signOutEverywhere(getDeps());
+    result = principal.session.role === "owner" ? await signOutEverywhere(getDeps()) : await signOutEverywhereCustomer(getDeps(), principal);
   } catch (err) {
     console.error("[dashboard] sign out everywhere failed", err instanceof Error ? err.message : "unknown error");
   }

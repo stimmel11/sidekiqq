@@ -1,0 +1,1 @@
+- 2026-12-30: Accounts A3 customer session readers slice 2 (`crew/customer-account`): the dashboard layout and the Account screen (profile + sign out everywhere) accept a customer session and act only in that customer's own tenant; owner-only screens send a customer to Account without reading anything. No API changes. 1723 brain tests.
