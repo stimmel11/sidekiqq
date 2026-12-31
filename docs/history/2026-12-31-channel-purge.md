@@ -1,0 +1,1 @@
+- 2026-12-31: Channel "delete what was collected" (`crew/channel-purge`): owner-secret `POST /api/channels/:id/delete-messages` deletes a turned-off channel's stored messages and unmuted threads, keeps muted threads as bare records so mutes hold, under a refreshed ingest lock. 1763 brain tests.

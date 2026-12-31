@@ -417,8 +417,10 @@ Reply action whose conversation id differs from the ticket falls back to the com
 - **Consent:** each channel is opt-in per tenant and, for the phone, per app. Turning a channel
   off stops ingestion and offers "delete what was collected". Threads can be muted.
   Built (owner secret only, ARCHITECTURE.md): `POST /api/channels/:id/status` (`active`/`paused`) and
-  `POST /api/channels/:id/threads/:threadId/mute`, both under the ingest lock; "delete what was
-  collected" is not built yet.
+  `POST /api/channels/:id/threads/:threadId/mute`, both under the ingest lock. "Delete what was
+  collected" is `POST /api/channels/:id/delete-messages` (`{ confirm: true }`, channel must be off):
+  stored messages and unmuted threads go; muted threads keep a bare record (generic title, no
+  participants) so the mute holds.
 - **Raw text** (`ChannelMessage.text`, voicemail transcripts): kept 90 days by default, then
   deleted; what extraction produced (commitments, timeline, decisions) stays, with its `ref`
   pointing at a message that may be gone. Per-thread cap of 500 messages, per-tenant cap of
