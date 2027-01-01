@@ -2,7 +2,9 @@ import { google } from "googleapis";
 import type { Deps } from "../deps";
 import { pkcePair, randomToken, safeEqual, sha256 } from "../crypto";
 import { config, optional, required } from "../env";
+import { isAllowedAccount } from "../connectors/allowed-account";
 import { accountIdFor } from "../platform/connected-accounts";
+import { INVITE_REDEEM_MAX_ATTEMPTS, InviteIndex, inviteHash, signupMode } from "../platform/invites";
 import { globalKey } from "../platform/keys";
 import { issueSession, liveSessionByHash, sessionHash, type LoadedSession } from "../platform/sessions";
 import { SignInIdentityIndex, SignInLinkStore } from "../platform/signin-identities";
@@ -22,11 +24,26 @@ import { isSessionEndedByMarker, sessionEndedMarker } from "./web-device";
  * 1. The owner, signed in with OWNER_SECRET, links a Google account on the Account screen
  *    (purpose `link`). The callback claims `g:ident:google:<sha256(sub)>` for the owner tenant.
  * 2. From then on the login page's "Sign in with Google" (purpose `signin`) gives a linked account
- *    an owner session (the same v2 session OWNER_SECRET gives). Any other Google account is
- *    `not_linked`: customer sign-up (invite codes, new tenants) is the next slice.
+ *    an owner session (the same v2 session OWNER_SECRET gives).
+ * 3. Customer sign-up (purpose `signup`, accounts A3 customer sign-up slice 1), only while
+ *    `CUSTOMER_SIGNUP=on` as well: the login page takes an invite code (`SIGNUP_MODE=invite`, the
+ *    default; checked and rate-limited per IP before Google, only its hash kept in the state), and
+ *    at the callback a Google account with no `g:ident:google:` entry gets a new customer tenant:
+ *    invite consumed → `createCustomerTenant` → the tenant's own link record written → identity
+ *    claimed for it → a customer session. A Google account that already has an account just signs
+ *    in (its invite is left alone). The owner's `GOOGLE_ALLOWED_EMAIL` account can't sign up.
+ * 4. Sign-in (`signin` or `signup`) with a Google account whose entry names a customer tenant gives
+ *    a customer session for it, when the tenant is active, `role: "customer"`, not the owner, and
+ *    its own link record names the same account. Any other Google account is `not_linked`.
  *
  * Off unless `GOOGLE_SIGNIN=on` (the owner must first add the callback,
  * `${APP_URL}/auth/google/callback` or `GOOGLE_SIGNIN_REDIRECT_URI`, to the Google OAuth client).
+ * `CUSTOMER_SIGNUP` stays off until per-tenant limits (A6) and account deletion (A7) exist: a
+ * customer session can use `/api/ask` and the other principal routes on the platform's keys.
+ * Turning `CUSTOMER_SIGNUP` off stops new accounts only: existing customers still sign in and their
+ * sessions keep working. A failure after the tenant record is written (link write failed, claim
+ * lost to a concurrent sign-up) leaves an empty customer tenant no identity points at; nothing can
+ * sign in to it.
  *
  * Cookies: Google's redirect back is a cross-site navigation, so the `__Host-skq_signin` binding
  * cookie is SameSite=Lax (sent on that top-level GET) while the session cookie stays Strict (not
@@ -57,6 +74,14 @@ export function googleSignInEnabled(env: Record<string, string | undefined> = pr
   return env.GOOGLE_SIGNIN === "on" && !!env.GOOGLE_CLIENT_ID && !!env.GOOGLE_CLIENT_SECRET;
 }
 
+/** Customer sign-up: Google sign-in must be on and `CUSTOMER_SIGNUP` exactly `on`. */
+export function customerSignUpEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return googleSignInEnabled(env) && env.CUSTOMER_SIGNUP === "on";
+}
+
+/** Where a signed-in customer lands (their only screen for now; lib/dashboard/owner.ts CUSTOMER_HOME_PATH). */
+const CUSTOMER_HOME = `${DASHBOARD_PREFIX}/account`;
+
 export function signInRedirectUri(): string {
   return optional("GOOGLE_SIGNIN_REDIRECT_URI") ?? `${config.appUrl()}/auth/google/callback`;
 }
@@ -73,7 +98,9 @@ export const googleCodeExchange: CodeExchange = async ({ code, verifier, redirec
 
 // ------------------------------------------------------------------------------ start
 
-export type StartResult = { ok: true; url: string; browser: string } | { ok: false; error: "disabled" | "rate_limited" | "failed" };
+export type StartResult =
+  | { ok: true; url: string; browser: string }
+  | { ok: false; error: "disabled" | "rate_limited" | "failed" | "signup_closed" | "invite_invalid" };
 
 /**
  * Begins a flow: writes the single-use state and returns Google's URL plus the value for this
@@ -82,9 +109,13 @@ export type StartResult = { ok: true; url: string; browser: string } | { ok: fal
  */
 export async function startGoogleSignIn(
   deps: Deps,
-  opts: { purpose: "signin"; next: string | null; ip: string } | { purpose: "link"; session: LoadedSession; ip: string },
+  opts:
+    | { purpose: "signin"; next: string | null; ip: string }
+    | { purpose: "link"; session: LoadedSession; ip: string }
+    | { purpose: "signup"; invite: string | null; ip: string },
 ): Promise<StartResult> {
   if (!googleSignInEnabled()) return { ok: false, error: "disabled" };
+  if (opts.purpose === "signup" && !customerSignUpEnabled()) return { ok: false, error: "signup_closed" };
   try {
     const attempts = await deps.kv.incrWithTtl(globalKey("rl", "signin", sha256(opts.ip || "unknown")), SIGNIN_START_WINDOW_SECONDS);
     if (attempts > SIGNIN_START_MAX) return { ok: false, error: "rate_limited" };
@@ -98,6 +129,14 @@ export async function startGoogleSignIn(
       session = sessionHash(opts.session.nonce);
       ended = sessionEndedMarker(opts.session);
     }
+    let invite: string | null = null;
+    if (opts.purpose === "signup" && signupMode() === "invite") {
+      // A friendly check before Google (doesn't use the code up); the callback consumes it.
+      const invites = new InviteIndex(deps.kv, deps.clock);
+      if ((await invites.recordAttempt(opts.ip || "unknown")) > INVITE_REDEEM_MAX_ATTEMPTS) return { ok: false, error: "rate_limited" };
+      invite = inviteHash(opts.invite);
+      if (!invite || !(await invites.isLive(opts.invite))) return { ok: false, error: "invite_invalid" };
+    }
     const browser = randomToken(32);
     const nonce = randomToken(32);
     const pkce = pkcePair();
@@ -106,10 +145,11 @@ export async function startGoogleSignIn(
       nonce,
       verifier: pkce.verifier,
       browser: sha256(browser),
-      next: opts.purpose === "signin" ? shortNext(opts.next) : DASHBOARD_PREFIX,
+      next: opts.purpose === "signin" ? shortNext(opts.next) : opts.purpose === "signup" ? CUSTOMER_HOME : DASHBOARD_PREFIX,
       session,
       ended,
       tenantId,
+      invite,
       createdAt: deps.clock().toISOString(),
     };
     const state = await issueSignInState(deps.kv, record);
@@ -174,13 +214,24 @@ export function verifySignInIdToken(idToken: string | null | undefined, clientId
 
 // ------------------------------------------------------------------------------ callback
 
-export type SignInErrorCode = "cancelled" | "invalid" | "expired" | "failed" | "not_linked" | "taken" | "session";
+export type SignInErrorCode =
+  | "cancelled"
+  | "invalid"
+  | "expired"
+  | "failed"
+  | "not_linked"
+  | "taken"
+  | "session"
+  | "signup_closed"
+  | "invite_invalid"
+  | "owner_account";
+type Purpose = SignInState["purpose"];
 export type CompleteOutcome =
-  | { kind: "signed_in"; to: string; session: { value: string; expiresAt: Date } }
+  | { kind: "signed_in"; role: "owner" | "customer"; created: boolean; to: string; session: { value: string; expiresAt: Date } }
   | { kind: "linked" }
-  | { kind: "error"; purpose: "signin" | "link" | null; code: SignInErrorCode };
+  | { kind: "error"; purpose: Purpose | null; code: SignInErrorCode };
 
-const fail = (purpose: "signin" | "link" | null, code: SignInErrorCode): CompleteOutcome => ({ kind: "error", purpose, code });
+const fail = (purpose: Purpose | null, code: SignInErrorCode): CompleteOutcome => ({ kind: "error", purpose, code });
 
 /** Where the browser goes next. Only fixed outcome codes go in the query. */
 export function outcomeDestination(o: CompleteOutcome): string {
@@ -199,7 +250,7 @@ export async function completeGoogleSignIn(
   input: { query: URLSearchParams; browser: string | undefined },
   exchange: CodeExchange = googleCodeExchange,
 ): Promise<CompleteOutcome> {
-  let purpose: "signin" | "link" | null = null;
+  let purpose: Purpose | null = null;
   try {
     const stateParam = input.query.get("state");
     const record = stateParam ? await consumeSignInState(deps.kv, stateParam) : null;
@@ -257,29 +308,106 @@ export async function completeGoogleSignIn(
       return { kind: "linked" };
     }
 
-    // purpose "signin": only the owner's linked account, for now.
+    // purpose "signin" or "signup": an existing account signs in, whichever button started it.
     const entry = await index.lookup(accountId);
     if (entry === "unreadable") return fail(purpose, "failed");
-    if (entry === null || !ownerId || entry.tenantId !== ownerId) return fail(purpose, "not_linked");
-    const tenant = await deps.tenants.get(ownerId);
-    if (!tenant || tenant.status !== "active" || tenant.role !== "owner") return fail(purpose, "failed");
-    const owner = await ownerTenantDeps(deps);
-    if (owner.tenant.id !== ownerId) return fail(purpose, "failed");
-    const link = await new SignInLinkStore(deps.kv, owner.tenant.prefix).get();
-    if (!link || link.accountId !== accountId) return fail(purpose, "not_linked");
-    const secret = sessionSecretFromEnv();
-    if (!secret) return fail(purpose, "failed");
-    const issued = await issueSession(deps.kv, secret, { role: "owner", tenantId: ownerId, now });
-    return { kind: "signed_in", to: safeNextPath(record.next), session: { value: issued.value, expiresAt: issued.session.expiresAt } };
+    if (entry !== null) {
+      if (ownerId && entry.tenantId === ownerId) return await signInOwner(deps, record, accountId, ownerId, now);
+      return await signInCustomer(deps, record.purpose, accountId, entry.tenantId, ownerId, now, false);
+    }
+    if (record.purpose !== "signup") return fail(purpose, "not_linked");
+    return await signUpCustomer(deps, record, identity, accountId, index, now);
   } catch (err) {
     console.error("[signin] callback failed", err instanceof Error ? err.message : "unknown error");
     return fail(purpose, "failed");
   }
 }
 
+async function signInOwner(deps: Deps, record: SignInState, accountId: string, ownerId: string, now: Date): Promise<CompleteOutcome> {
+  const purpose = record.purpose;
+  const tenant = await deps.tenants.get(ownerId);
+  if (!tenant || tenant.status !== "active" || tenant.role !== "owner") return fail(purpose, "failed");
+  const owner = await ownerTenantDeps(deps);
+  if (owner.tenant.id !== ownerId) return fail(purpose, "failed");
+  const link = await new SignInLinkStore(deps.kv, owner.tenant.prefix).get();
+  if (!link || link.accountId !== accountId) return fail(purpose, "not_linked");
+  const secret = sessionSecretFromEnv();
+  if (!secret) return fail(purpose, "failed");
+  const issued = await issueSession(deps.kv, secret, { role: "owner", tenantId: ownerId, now });
+  // A sign-up flow's `next` is the customer home; the owner goes to the dashboard instead.
+  const to = purpose === "signup" ? DASHBOARD_PREFIX : safeNextPath(record.next);
+  return { kind: "signed_in", role: "owner", created: false, to, session: { value: issued.value, expiresAt: issued.session.expiresAt } };
+}
+
+/**
+ * A customer session for `tenantId`, only when its record is readable, active, `role: "customer"`,
+ * not the owner tenant, and its own link record names this account (both sides must agree, as for
+ * the owner). The same checks `sessionTenantDeps` makes when the session is used.
+ */
+async function signInCustomer(
+  deps: Deps,
+  purpose: Purpose,
+  accountId: string,
+  tenantId: string,
+  ownerId: string | null,
+  now: Date,
+  created: boolean,
+): Promise<CompleteOutcome> {
+  if (tenantId === ownerId) return fail(purpose, "failed");
+  const tenant = await deps.tenants.get(tenantId);
+  if (!tenant) return fail(purpose, "not_linked");
+  if (tenant.role !== "customer" || tenant.status !== "active") return fail(purpose, "failed");
+  const link = await new SignInLinkStore(deps.kv, tenant.prefix).get();
+  if (!link || link.accountId !== accountId) return fail(purpose, "not_linked");
+  const secret = sessionSecretFromEnv();
+  if (!secret) return fail(purpose, "failed");
+  const issued = await issueSession(deps.kv, secret, { role: "customer", tenantId: tenant.id, now });
+  const to = created ? `${CUSTOMER_HOME}?done=signed_up` : CUSTOMER_HOME;
+  return { kind: "signed_in", role: "customer", created, to, session: { value: issued.value, expiresAt: issued.session.expiresAt } };
+}
+
+/** A new Google identity on a `signup` flow: invite → tenant → identity claim → link record → session. */
+async function signUpCustomer(
+  deps: Deps,
+  record: SignInState,
+  identity: { sub: string; email: string },
+  accountId: string,
+  index: SignInIdentityIndex,
+  now: Date,
+): Promise<CompleteOutcome> {
+  const purpose = record.purpose;
+  if (!customerSignUpEnabled()) return fail(purpose, "signup_closed");
+  // Nothing is used up or created unless a session can be issued at the end.
+  if (!sessionSecretFromEnv()) return fail(purpose, "failed");
+  // The owner's own Google account belongs on the owner tenant (link it on the Account screen).
+  const ownerMailbox = optional("GOOGLE_ALLOWED_EMAIL")?.trim();
+  if (ownerMailbox && isAllowedAccount(identity.email, ownerMailbox)) return fail(purpose, "owner_account");
+  if (signupMode() === "invite") {
+    if (!record.invite) return fail(purpose, "invite_invalid");
+    const used = await new InviteIndex(deps.kv, deps.clock).consumeHash(record.invite);
+    if (!used) return fail(purpose, "invite_invalid");
+  }
+  const tenant = await deps.tenants.createCustomerTenant();
+  // Link record before the identity claim: a link record in a tenant no entry points at does
+  // nothing (sign-in needs both), so no failure here can leave an entry pointing at a tenant
+  // without a link record (which would lock that Google account out).
+  await new SignInLinkStore(deps.kv, tenant.prefix).set({ accountId, email: identity.email, linkedAt: now.toISOString() });
+  const claim = await index.claim(accountId, tenant.id);
+  if (claim !== "claimed") {
+    // Another sign-up for the same Google account won the race (or the entry is unreadable): this
+    // tenant stays unreachable. Trying again signs in to the winner's account.
+    console.error("[signin] sign-up lost its identity claim; new tenant left unused");
+    return fail(purpose, "failed");
+  }
+  return signInCustomer(deps, purpose, accountId, tenant.id, await deps.tenants.ownerTenantId(), now, true);
+}
+
 /** Fixed login-page texts for `?error=google_<code>` (never echoes the query). */
 const LOGIN_ERRORS: Record<string, string> = {
-  google_not_linked: "That Google account isn't linked to this SideKiqq. Sign in with the owner secret, then link it on the Account screen.",
+  google_not_linked: "No SideKiqq account uses that Google account. Create one with an invite code, or (owner) sign in with the owner secret and link it on the Account screen.",
+  google_signup_closed: "New accounts aren't open on this server yet.",
+  google_invite_invalid: "That invite code isn't valid. Check it, or ask for a new one.",
+  google_owner_account: "That's the owner's Google account. Sign in with the owner secret and link it on the Account screen.",
   google_cancelled: "Google sign-in was cancelled.",
   google_expired: "That Google sign-in took too long or was already used. Try again.",
   google_invalid: "That Google sign-in didn't start in this browser. Try again.",

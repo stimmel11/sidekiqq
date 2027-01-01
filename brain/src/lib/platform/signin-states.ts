@@ -11,7 +11,7 @@ import { globalKey, isTenantId } from "./keys";
  * `browser` is sha256 of a random value also set in this browser's `__Host-skq_signin` cookie, so
  * only the browser that started the flow can finish it (login CSRF). `session` (linking only) is
  * the `sessionHash` of the signed-in session that started it, `ended` its ended-marker handle;
- * `tenantId` is the owner tenant.
+ * `tenantId` is the owner tenant. `invite` (sign-up only) is the hash of the invite code, never the code.
  * GETDEL: a state is consumed by the first callback that names it, whatever the outcome.
  */
 
@@ -19,7 +19,7 @@ export const SIGNIN_STATE_TTL_SECONDS = 600;
 
 const HASH = /^[0-9a-f]{64}$/;
 const StateSchema = z.object({
-  purpose: z.enum(["signin", "link"]),
+  purpose: z.enum(["signin", "link", "signup"]),
   nonce: z.string().min(16).max(128),
   verifier: z.string().min(43).max(128),
   browser: z.string().regex(HASH),
@@ -28,6 +28,8 @@ const StateSchema = z.object({
   /** Linking only: the session's ended-marker handle (`sessionEndedMarker`), checked at the callback. */
   ended: z.string().regex(HASH).nullable(),
   tenantId: z.string().refine(isTenantId).nullable(),
+  /** Sign-up only: `inviteHash` of the invite code typed on the login page (null in open mode). Consumed at the callback. */
+  invite: z.string().regex(HASH).nullable().optional(),
   createdAt: z.iso.datetime(),
 });
 export type SignInState = z.infer<typeof StateSchema>;

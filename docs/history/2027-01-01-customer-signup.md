@@ -1,0 +1,1 @@
+- 2027-01-01: Accounts A3 customer sign-up slice 1 (`crew/customer-signup`): "Create an account with Google" with an invite code behind `CUSTOMER_SIGNUP=on` creates a customer tenant, claims its Google identity and issues a customer session; customers then sign in with Google. 1808 brain tests.
