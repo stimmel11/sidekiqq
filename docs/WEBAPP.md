@@ -914,8 +914,27 @@ Multi-tenant accounts (before any second customer):
   `g:sess:cutoff:customer:<tenantId>` and sweeps `web` devices in its own tenant (`signOutEverywhereCustomer`).
   Every other page and server action stays owner-only (`requireOwnerSession`) and sends a signed-in customer to
   `/dashboard/account` without reading anything. No API changes.
-  Still to come in A3: Google sign-in (creates customer sessions: `role` grows a customer value,
-  the session index and cutoff become per tenant, and readers route by `tenantId`), per-tenant profile (setting it at sign-up; Account editing in
+  **Customer sign-up slice 1 done 2027-01-01 (`crew/customer-signup`):** `lib/dashboard/google-signin.ts` gets a
+  third purpose, `signup`, behind `CUSTOMER_SIGNUP=on` (plus `GOOGLE_SIGNIN=on`; off by default, and it should stay off
+  until A6 limits and A7 deletion exist, because a customer session can use `/api/ask` and the other principal routes on
+  the platform's keys). The login page shows "Create an account with Google" with an invite-code field
+  (`SIGNUP_MODE=invite`); the start checks the code (`isLive`, per-IP `g:rl:invite` limit) without using it up and keeps
+  only `inviteHash(code)` in the `g:signin` state. At the callback, a Google account that already has a
+  `g:ident:google:` entry just signs in (owner → owner session to `/dashboard`; customer → customer session), whichever
+  button started it, and its invite is left alone; the plain sign-in button never creates anything. A new identity on a
+  `signup` flow: refused if sign-up was closed meanwhile (`signup_closed`) or the email is the owner's
+  `GOOGLE_ALLOWED_EMAIL` (`owner_account`); invite mode consumes the code by hash (`InviteIndex.consumeHash`, GETDEL;
+  gone → `invite_invalid`, one code makes one account); then `createCustomerTenant` → `<tenant prefix>:settings:signin:google` link
+  record → identity claimed for the new tenant → customer session → `/dashboard/account?done=signed_up`.
+  Customer sign-in needs the tenant readable, `active`, `role: "customer"`, not the owner, and its link record naming
+  the same account. Tenant record and link record first, claim last: a lost claim (concurrent sign-up with the same Google
+  account) or a failed link write leaves an unused tenant nothing points at, never an identity entry pointing at a
+  tenant without a link record. `SESSION_SECRET` is checked before the invite is used. Turning `CUSTOMER_SIGNUP` off
+  stops new accounts only; existing customers still sign in (a real kill switch belongs with A6). `SIGNUP_MODE=open`
+  has no creation cap beyond the per-IP start limit: keep it `invite` until A6. A7 must release `g:ident:google:` entries and may sweep tenants with no link record.
+  The login page redirects any signed-in browser (owner → `next`, customer → Account). Profile at sign-up is still
+  defaults (no name, UTC); the customer sets it on the Account screen. No API changes.
+  Still to come in A3: customer readers for the remaining dashboard pages and server actions, per-tenant profile (setting it at sign-up; Account editing in
   `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`).
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.

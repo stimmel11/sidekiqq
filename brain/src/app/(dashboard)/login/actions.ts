@@ -44,3 +44,24 @@ export async function googleSignInAction(form: FormData): Promise<void> {
   (await cookies()).set(SIGNIN_COOKIE, result.browser, signInCookieOptions());
   redirect(result.url);
 }
+
+/**
+ * "Create an account with Google" (customer sign-up, lib/dashboard/google-signin.ts purpose
+ * `signup`): checks the invite code (invite mode), sets the binding cookie and sends the browser to
+ * Google. The code itself never leaves the server; failures come back as a fixed code.
+ */
+export async function googleSignUpAction(form: FormData): Promise<void> {
+  const invite = form.get("invite");
+  const h = await headers();
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
+  let result: Awaited<ReturnType<typeof startGoogleSignIn>>;
+  try {
+    result = await startGoogleSignIn(getDeps(), { purpose: "signup", invite: typeof invite === "string" ? invite : null, ip });
+  } catch (err) {
+    console.error("[dashboard] google sign-up start failed", err instanceof Error ? err.message : "unknown error");
+    result = { ok: false, error: "failed" };
+  }
+  if (!result.ok) redirect(`/login?error=google_${result.error}`);
+  (await cookies()).set(SIGNIN_COOKIE, result.browser, signInCookieOptions());
+  redirect(result.url);
+}

@@ -13,15 +13,16 @@ import { globalKey } from "./keys";
  * The note is owner-only bookkeeping about the invite ("for the beta group"), stored in clear in
  * a platform key: it must not hold a customer's personal data, and customers never see it.
  *
- * The owner mints a code (`POST /api/invites`) and gives it to a new customer. Google sign-in
- * (a later A3 slice) asks for it when a Google identity has no tenant yet and `SIGNUP_MODE` is
- * `invite` (the default), and consumes it before creating the tenant. A code names no tenant: it
+ * The owner mints a code (`POST /api/invites`) and gives it to a new customer. Google sign-up
+ * (`lib/dashboard/google-signin.ts`, purpose `signup`) asks for it on the login page when
+ * `SIGNUP_MODE` is `invite` (the default), keeps only its hash in the sign-in state, and consumes it
+ * at the callback once the Google identity proves to have no tenant yet, before creating the tenant. A code names no tenant: it
  * only allows one new account to be created. It is never stored in the clear.
  *
  * Codes are 12 Crockford base32 characters (60 random bits), shown as `XXXX-XXXX-XXXX`. They are
  * typed by people, so `normalizeInviteCode` ignores case, spaces and dashes and reads O as 0 and
  * I/L as 1. With 60 bits and a per-IP redeem limit (INVITE_REDEEM_MAX_ATTEMPTS, enforced by the
- * sign-in slice that redeems codes), guessing one is not practical.
+ * sign-up start in lib/dashboard/google-signin.ts), guessing one is not practical.
  *
  * Consuming is single use and happens before the tenant is created. If creating the tenant then
  * fails, the code is gone and the owner mints another; a code is cheap, a reused one is not.
@@ -34,7 +35,7 @@ export const INVITE_CODE_LENGTH = 12;
 export const INVITE_DEFAULT_TTL_DAYS = 7;
 export const INVITE_MAX_TTL_DAYS = 30;
 export const INVITE_NOTE_MAX = 64;
-/** Redeem attempts allowed per IP per window; the sign-in slice refuses past this. */
+/** Redeem attempts allowed per IP per window; the sign-up start refuses past this. */
 export const INVITE_REDEEM_MAX_ATTEMPTS = 10;
 export const INVITE_REDEEM_WINDOW_SECONDS = 15 * 60;
 
@@ -81,6 +82,14 @@ export function normalizeInviteCode(raw: unknown): string | null {
     .replace(/O/g, "0")
     .replace(/[IL]/g, "1");
   return NORMALIZED_RE.test(s) ? s : null;
+}
+
+const HASH_RE = /^[0-9a-f]{64}$/;
+
+/** sha256 of the normalized code (the value its key is built from), or null when it can't be a code. */
+export function inviteHash(raw: unknown): string | null {
+  const code = normalizeInviteCode(raw);
+  return code ? sha256(code) : null;
 }
 
 /** `XXXX-XXXX-XXXX` for display. Expects a normalized code. */
@@ -139,6 +148,15 @@ export class InviteIndex {
     const code = normalizeInviteCode(raw);
     if (!code) return null;
     return this.entry(await this.kv.getdel(this.key(code)));
+  }
+
+  /**
+   * `consume` for a code already reduced to its hash (`inviteHash`), e.g. one a sign-up flow kept
+   * in its state while the person was at Google. Same rules: destroyed whatever it held.
+   */
+  async consumeHash(hash: string): Promise<InviteEntry | null> {
+    if (!HASH_RE.test(hash)) return null;
+    return this.entry(await this.kv.getdel(globalKey("invite", hash)));
   }
 
   /** Deletes a live invite. True when one was there. */

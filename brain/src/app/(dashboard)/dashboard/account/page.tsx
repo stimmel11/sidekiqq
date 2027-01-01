@@ -30,7 +30,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
     console.error("[account] profile unreadable", (err as Error)?.message);
   }
 
-  // Google sign-in linking is owner-only for now (customers sign up with Google in a later slice).
+  // Google sign-in linking is owner-only for now (customers already sign in with the Google account they signed up with).
   let googleLinked: Awaited<ReturnType<typeof linkedGoogleSignIn>> = "unreadable";
   if (owner) {
     try {

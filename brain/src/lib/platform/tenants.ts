@@ -143,8 +143,8 @@ export class TenantRegistry {
   }
 
   /**
-   * Creates a customer tenant with its own `${root}:t:<id>` prefix. Not reachable from any route
-   * yet: sign-up (A3) will call it.
+   * Creates a customer tenant with its own `${root}:t:<id>` prefix. Called by customer sign-up
+   * (lib/dashboard/google-signin.ts, behind `CUSTOMER_SIGNUP=on`).
    */
   async createCustomerTenant(plan = "free"): Promise<TenantRecord> {
     for (let attempt = 0; attempt < 3; attempt++) {
