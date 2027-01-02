@@ -8,7 +8,7 @@ import { normalizeProfileName, normalizeTimeZone, ProfileInputError, type Profil
 
 /** Fixed texts for the Account screen's outcome codes (never echoes the query). */
 const DONE: Record<string, string> = {
-  signed_up: "Welcome to SideKiqq. Your account is ready: add your name and time zone below.",
+  signed_up: "Welcome to SideKiqq. Your account is ready: check your name and time zone below.",
   saved: "Profile saved. SideKiqq uses it from your next request.",
   unchanged: "Nothing changed.",
   google_linked: "Google sign-in linked. You can now sign in with that Google account.",

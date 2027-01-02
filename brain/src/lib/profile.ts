@@ -200,7 +200,7 @@ export class ProfileStore {
 
   /**
    * Sets the given fields (others keep their stored value). Throws ProfileInputError for a bad value,
-   * before anything is written. The dashboard Account screen calls it (lib/dashboard/account.ts); sign-up will too.
+   * before anything is written. The dashboard Account screen calls it (lib/dashboard/account.ts); customer sign-up seeds a new tenant with it (lib/dashboard/google-signin.ts).
    */
   async set(patch: { name?: unknown; timezone?: unknown }): Promise<TenantProfile> {
     const next: Partial<TenantProfile> = {};

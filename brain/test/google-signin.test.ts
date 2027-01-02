@@ -104,7 +104,7 @@ describe("verifySignInIdToken", () => {
   const ok = (over: Record<string, unknown> = {}, nonce = "n".repeat(43)) => verifySignInIdToken(idToken(deps, "n".repeat(43), over), CLIENT, nonce, now);
 
   it("accepts a well-formed token and returns sub + email", () => {
-    expect(ok()).toEqual({ sub: "1100001", email: "stimmel@example.com" });
+    expect(ok()).toEqual({ sub: "1100001", email: "stimmel@example.com", name: null });
     expect(ok({ iss: "accounts.google.com" })).not.toBeNull();
     expect(ok({ email_verified: "true" })).not.toBeNull();
     expect(ok({ aud: [CLIENT, "other"], azp: CLIENT })).not.toBeNull();

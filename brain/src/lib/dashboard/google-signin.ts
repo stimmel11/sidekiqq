@@ -9,6 +9,7 @@ import { globalKey } from "../platform/keys";
 import { issueSession, liveSessionByHash, sessionHash, type LoadedSession } from "../platform/sessions";
 import { SignInIdentityIndex, SignInLinkStore } from "../platform/signin-identities";
 import { consumeSignInState, issueSignInState, SIGNIN_STATE_TTL_SECONDS, type SignInState } from "../platform/signin-states";
+import { normalizeProfileName, normalizeTimeZone, ProfileStore } from "../profile";
 import { ownerTenantDeps } from "../tenancy";
 import { DASHBOARD_PREFIX, LOGIN_PATH, safeNextPath } from "./guard";
 import { sessionSecretFromEnv } from "./session";
@@ -32,6 +33,9 @@ import { isSessionEndedByMarker, sessionEndedMarker } from "./web-device";
  *    invite consumed → `createCustomerTenant` → the tenant's own link record written → identity
  *    claimed for it → a customer session. A Google account that already has an account just signs
  *    in (its invite is left alone). The owner's `GOOGLE_ALLOWED_EMAIL` account can't sign up.
+ *    The new tenant's profile starts from the ID token's `given_name` (else `name`) and the time
+ *    zone the login page read from the browser, each only when `lib/profile.ts` accepts it, best
+ *    effort (a failed write leaves the customer defaults; the Account screen edits both).
  * 4. Sign-in (`signin` or `signup`) with a Google account whose entry names a customer tenant gives
  *    a customer session for it, when the tenant is active, `role: "customer"`, not the owner, and
  *    its own link record names the same account. Any other Google account is `not_linked`.
@@ -112,7 +116,7 @@ export async function startGoogleSignIn(
   opts:
     | { purpose: "signin"; next: string | null; ip: string }
     | { purpose: "link"; session: LoadedSession; ip: string }
-    | { purpose: "signup"; invite: string | null; ip: string },
+    | { purpose: "signup"; invite: string | null; ip: string; timezone?: string | null },
 ): Promise<StartResult> {
   if (!googleSignInEnabled()) return { ok: false, error: "disabled" };
   if (opts.purpose === "signup" && !customerSignUpEnabled()) return { ok: false, error: "signup_closed" };
@@ -150,6 +154,8 @@ export async function startGoogleSignIn(
       ended,
       tenantId,
       invite,
+      // An unusable zone is dropped, not refused: sign-up still works and the customer gets UTC.
+      timezone: opts.purpose === "signup" ? normalizeTimeZone(opts.timezone) : null,
       createdAt: deps.clock().toISOString(),
     };
     const state = await issueSignInState(deps.kv, record);
@@ -185,9 +191,15 @@ const CLOCK_SKEW_MS = 5 * 60_000;
 /**
  * The verified identity in an ID token from Google's token endpoint, or null. Checks issuer,
  * audience (and `azp` when present or when `aud` lists several), expiry, issue time, the nonce we
- * sent and `email_verified`.
+ * sent and `email_verified`. `name` is the `given_name` claim (else `name`) when `lib/profile.ts`
+ * accepts it as a profile name, else null; it never decides whether the token is usable.
  */
-export function verifySignInIdToken(idToken: string | null | undefined, clientId: string, nonce: string, nowMs: number): { sub: string; email: string } | null {
+export function verifySignInIdToken(
+  idToken: string | null | undefined,
+  clientId: string,
+  nonce: string,
+  nowMs: number,
+): { sub: string; email: string; name: string | null } | null {
   if (typeof idToken !== "string" || idToken.length > 8192) return null;
   const [, payload, ...rest] = idToken.split(".");
   if (payload === undefined || rest.length !== 1) return null;
@@ -209,7 +221,7 @@ export function verifySignInIdToken(idToken: string | null | undefined, clientId
   if (c.email_verified !== true && c.email_verified !== "true") return null;
   if (typeof c.sub !== "string" || !SUB_RE.test(c.sub)) return null;
   if (typeof c.email !== "string" || c.email.length === 0 || c.email.length > 320) return null;
-  return { sub: c.sub, email: c.email };
+  return { sub: c.sub, email: c.email, name: normalizeProfileName(c.given_name) ?? normalizeProfileName(c.name) };
 }
 
 // ------------------------------------------------------------------------------ callback
@@ -370,7 +382,7 @@ async function signInCustomer(
 async function signUpCustomer(
   deps: Deps,
   record: SignInState,
-  identity: { sub: string; email: string },
+  identity: { sub: string; email: string; name: string | null },
   accountId: string,
   index: SignInIdentityIndex,
   now: Date,
@@ -399,7 +411,29 @@ async function signUpCustomer(
     console.error("[signin] sign-up lost its identity claim; new tenant left unused");
     return fail(purpose, "failed");
   }
+  await seedCustomerProfile(deps, tenant.prefix, { name: identity.name, timezone: record.timezone ?? null });
   return signInCustomer(deps, purpose, accountId, tenant.id, await deps.tenants.ownerTenantId(), now, true);
+}
+
+/**
+ * The new customer tenant's first profile: the Google name and the browser's time zone, whichever
+ * are usable. Best effort: a failure is logged and the account keeps the customer defaults (no
+ * name, UTC), which the Account screen can change. Only ever called for a tenant created moments
+ * ago by this sign-up, so nothing the customer set is overwritten.
+ */
+async function seedCustomerProfile(deps: Deps, prefix: string, seed: { name: string | null; timezone: string | null }): Promise<void> {
+  // Each field re-checked on its own, so one the store would refuse never costs the other.
+  const patch: { name?: string; timezone?: string } = {};
+  const name = normalizeProfileName(seed.name);
+  const timezone = normalizeTimeZone(seed.timezone);
+  if (name) patch.name = name;
+  if (timezone) patch.timezone = timezone;
+  if (patch.name === undefined && patch.timezone === undefined) return;
+  try {
+    await new ProfileStore(deps.kv, prefix, async () => "customer", deps.clock).set(patch);
+  } catch (err) {
+    console.error("[signin] sign-up profile not saved", err instanceof Error ? err.name : "unknown error");
+  }
 }
 
 /** Fixed login-page texts for `?error=google_<code>` (never echoes the query). */

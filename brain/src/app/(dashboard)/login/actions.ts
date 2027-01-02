@@ -52,11 +52,17 @@ export async function googleSignInAction(form: FormData): Promise<void> {
  */
 export async function googleSignUpAction(form: FormData): Promise<void> {
   const invite = form.get("invite");
+  const timezone = form.get("timezone");
   const h = await headers();
   const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
   let result: Awaited<ReturnType<typeof startGoogleSignIn>>;
   try {
-    result = await startGoogleSignIn(getDeps(), { purpose: "signup", invite: typeof invite === "string" ? invite : null, ip });
+    result = await startGoogleSignIn(getDeps(), {
+      purpose: "signup",
+      invite: typeof invite === "string" ? invite : null,
+      timezone: typeof timezone === "string" ? timezone : null,
+      ip,
+    });
   } catch (err) {
     console.error("[dashboard] google sign-up start failed", err instanceof Error ? err.message : "unknown error");
     result = { ok: false, error: "failed" };

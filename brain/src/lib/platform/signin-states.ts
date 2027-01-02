@@ -6,12 +6,13 @@ import { globalKey, isTenantId } from "./keys";
 /**
  * Single-use Google sign-in states (docs/WEBAPP.md §3.3).
  *
- *   g:signin:<sha256(state)> → { purpose, nonce, verifier, browser, next, session, ended, tenantId, createdAt }, TTL 10 min
+ *   g:signin:<sha256(state)> → { purpose, nonce, verifier, browser, next, session, ended, tenantId, invite?, timezone?, createdAt }, TTL 10 min
  *
  * `browser` is sha256 of a random value also set in this browser's `__Host-skq_signin` cookie, so
  * only the browser that started the flow can finish it (login CSRF). `session` (linking only) is
  * the `sessionHash` of the signed-in session that started it, `ended` its ended-marker handle;
- * `tenantId` is the owner tenant. `invite` (sign-up only) is the hash of the invite code, never the code.
+ * `tenantId` is the owner tenant. `invite` (sign-up only) is the hash of the invite code, never the code;
+ * `timezone` (sign-up only) is the browser's time zone for the new account's profile.
  * GETDEL: a state is consumed by the first callback that names it, whatever the outcome.
  */
 
@@ -30,6 +31,12 @@ const StateSchema = z.object({
   tenantId: z.string().refine(isTenantId).nullable(),
   /** Sign-up only: `inviteHash` of the invite code typed on the login page (null in open mode). Consumed at the callback. */
   invite: z.string().regex(HASH).nullable().optional(),
+  /**
+   * Sign-up only: the browser's IANA time zone from the login page (already normalized by
+   * `normalizeTimeZone`; null when the page sent none or an unusable one). Written to the new
+   * tenant's profile at the callback.
+   */
+  timezone: z.string().min(1).max(64).nullable().optional(),
   createdAt: z.iso.datetime(),
 });
 export type SignInState = z.infer<typeof StateSchema>;
