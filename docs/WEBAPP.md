@@ -168,6 +168,8 @@ Rules that keep the legacy prefix safe:
 - **Sign-up is invite-only at first** (`SIGNUP_MODE=invite|open`, default `invite`): a new identity
   needs a single-use invite code minted by the owner. This keeps the account count under the
   Google test-user limit until verification is done.
+- A new customer's profile starts from Google's `given_name` (else `name`) and the browser's time zone, each only
+  when `lib/profile.ts` accepts it (done in A3, profile at sign-up).
 - The owner tenant is marked `role: "owner"`. Only it may use `OWNER_SECRET` routes (ops
   endpoints). `OWNER_SECRET` maps to the owner tenant and never to any other.
 - `POST /api/devices/pair-code` takes the owner secret or a session (done in A3, session-auth
@@ -782,7 +784,7 @@ Multi-tenant accounts (before any second customer):
   defaults). **Account screen done 2026-12-21 (`crew/account-profile`):** `/dashboard/account`
   sets name and zone (server action, owner session, `lib/dashboard/account.ts`; validated before any
   write; only changed fields are written, so the owner's env defaults aren't pinned; resolved through
-  `ownerTenantDeps`). Sign-up will set it too.
+  `ownerTenantDeps`). Customer sign-up seeds it (profile at sign-up, `crew/signup-profile`).
   **A3 per-tenant transcription vocabulary done 2026-12-18 (`crew/transcribe-vocab`):**
   `/api/transcribe` passes the caller's tenant hint per request (`transcriptionVocabulary`,
   `TranscribeOptions.vocabulary` replaces the provider's built-in list; `transcriberFromEnv` no
@@ -932,10 +934,15 @@ Multi-tenant accounts (before any second customer):
   tenant without a link record. `SESSION_SECRET` is checked before the invite is used. Turning `CUSTOMER_SIGNUP` off
   stops new accounts only; existing customers still sign in (a real kill switch belongs with A6). `SIGNUP_MODE=open`
   has no creation cap beyond the per-IP start limit: keep it `invite` until A6. A7 must release `g:ident:google:` entries and may sweep tenants with no link record.
-  The login page redirects any signed-in browser (owner → `next`, customer → Account). Profile at sign-up is still
-  defaults (no name, UTC); the customer sets it on the Account screen. No API changes.
-  Still to come in A3: customer readers for the remaining dashboard pages and server actions, per-tenant profile (setting it at sign-up; Account editing in
-  `crew/account-profile`, the env time-zone readers moved in `crew/profile-zones`).
+  The login page redirects any signed-in browser (owner → `next`, customer → Account). No API changes.
+  **Profile at sign-up done 2027-01-02 (`crew/signup-profile`):** a new customer tenant's profile starts from the ID
+  token's `given_name` (else `name`) and the browser's IANA zone (hidden `timezone` field on the sign-up form, filled
+  after hydration; `normalizeTimeZone` at start, kept as `timezone` in the `g:signin` state, re-checked at the
+  callback). Each field only if `lib/profile.ts` accepts it, on its own; written after the identity claim wins, best
+  effort (a failed write logs no values and leaves no name + UTC). Only a tenant this sign-up just created is written:
+  an existing account (owner or customer) signing in again never has its profile touched. States from before this
+  release (no `timezone`) still complete. The Account screen edits both afterwards.
+  Still to come in A3: customer readers for the remaining dashboard pages and server actions.
 - **A4** Tenant DEKs and v2 connection AAD.
 - **A5** Cron fan-out across tenants.
 - **A6** Per-tenant limits and the platform spend cap.

@@ -1,0 +1,1 @@
+- 2027-01-02: Profile at sign-up (`crew/signup-profile`): customer sign-up seeds the new tenant's name (Google `given_name`, else `name`) and time zone (browser, hidden login field), each validated on its own, best effort, never for an existing account. 1824 brain tests.

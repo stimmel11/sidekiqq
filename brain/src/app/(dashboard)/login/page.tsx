@@ -7,6 +7,7 @@ import { signupMode } from "@/lib/platform/invites";
 import { buttonClass } from "@/components/ui/Button";
 import { googleSignInAction, googleSignUpAction } from "./actions";
 import { LoginForm } from "./LoginForm";
+import { TimeZoneField } from "./TimeZoneField";
 
 export const metadata: Metadata = { title: "Sign in" };
 export const dynamic = "force-dynamic";
@@ -62,6 +63,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           {signup && (
             <form action={googleSignUpAction} className="mt-8 flex flex-col gap-2 border-t border-line pt-6">
               <h2 className="font-heading text-h3">New here?</h2>
+              <TimeZoneField />
               {needsInvite && (
                 <>
                   <label htmlFor="invite" className="text-small font-medium text-text">
@@ -84,7 +86,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
               <button type="submit" className={buttonClass("secondary", "md", "w-full")}>
                 Create an account with Google
               </button>
-              <p className="text-small text-text-muted">SideKiqq only asks Google for your name and email address to sign you in. Connecting your mailbox is a separate step.</p>
+              <p className="text-small text-text-muted">SideKiqq only asks Google for your name and email address to sign you in, and starts your profile with your first name and this browser’s time zone. Connecting your mailbox is a separate step.</p>
             </form>
           )}
         </div>
